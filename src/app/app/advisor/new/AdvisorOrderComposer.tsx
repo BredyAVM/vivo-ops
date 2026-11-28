@@ -1676,6 +1676,8 @@ export default function AdvisorOrderComposer({
     }, 0);
     return Number((subtotal * (1 - (discountEnabled ? discountPctNumber : 0) / 100)).toFixed(2));
   }, [discountEnabled, discountPctNumber, draftItems, fxRateNumber]);
+  const crmMinimumOrderAmountUsd = Number(crmContext?.minimumOrderAmountUsd ?? 0);
+  const crmMinimumShortfallUsd = Math.max(0, crmMinimumOrderAmountUsd - commercialSubtotalAfterDiscountUsd);
   const crmPurchaseEligible = !crmContext
     || crmContext.purchaseRequirementMode === 'none'
     || commercialSubtotalAfterDiscountUsd + 0.005 >= Number(crmContext.minimumOrderAmountUsd ?? 0);
@@ -4436,8 +4438,22 @@ export default function AdvisorOrderComposer({
                 <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#B7AA53]">Cliente en jugada</div>
                 <div className="mt-1 text-sm font-semibold text-[#FFF18B]">{crmContext.playName}</div>
                 {crmContext.recurrenceMode === 'daily' ? <p className="mt-1 text-[11px] text-[#D8CC82]">Un beneficio por cliente y por día de entrega. Puede repetir en días distintos. Compra mínima en productos pagados, sin delivery ni obsequios.{crmContext.benefitFulfillment === 'pickup' ? ' Solo retiro en el local.' : crmContext.benefitFulfillment === 'delivery_zone_1' ? ' Solo delivery zona 1: confirma el destino.' : ''}</p> : null}
+                {crmContext.purchaseRequirementMode === 'minimum_order' ? (
+                  <div role="status" aria-live="polite" aria-atomic="true" className="mt-2 text-xs">
+                    <p className={`font-semibold ${crmPurchaseEligible ? 'text-[#7CE0A9]' : 'text-[#F7DA66]'}`}>
+                      {crmPurchaseEligible
+                        ? 'Compra mínima cumplida.'
+                        : `Faltan ${formatUsd(crmMinimumShortfallUsd)} en productos para aplicar la jugada.`}
+                    </p>
+                    <p className="mt-1 text-[#D8CC82]">
+                      Productos válidos: {formatUsd(commercialSubtotalAfterDiscountUsd)} de {formatUsd(crmMinimumOrderAmountUsd)}.
+                      {' '}El delivery y los obsequios no cuentan para la compra mínima.
+                      {crmContext.coupon ? ' Las bebidas elegidas con el cupón tampoco cuentan.' : ''}
+                    </p>
+                  </div>
+                ) : null}
                 <p className={`mt-1 text-xs ${crmPurchaseEligible ? 'text-[#7CE0A9]' : 'text-[#F7DA66]'}`}>
-                  {crmContext.coupon ? `Compra mínima de ${formatUsd(Number(crmContext.minimumOrderAmountUsd ?? 0))} en otros productos. El cupón se aplica solo si lo eliges y el pedido cumple la condición.` : crmPurchaseEligible && crmFulfillments.length === 0
+                  {crmContext.coupon ? 'Elige las bebidas o el delivery a los que deseas aplicar el cupón.' : crmPurchaseEligible && crmFulfillments.length === 0
                     ? crmContext.benefitSelectionMode === 'single'
                       ? 'Elige abajo el beneficio que desea usar el cliente.'
                       : 'Elige uno o varios beneficios para armar la combinación del cliente.'
@@ -4445,7 +4461,7 @@ export default function AdvisorOrderComposer({
                     ? 'Beneficio activo: el producto base queda incluido y una ampliación cobra solo la diferencia.'
                     : draftItems.some((item) => item.crm_benefit && (item.persistedOrderItemId || activeDraftId != null))
                       ? `La compra quedó por debajo del mínimo de ${formatUsd(Number(crmContext.minimumOrderAmountUsd ?? 0))}. Completa el consumo o retira el obsequio antes de guardar. Conservarlo requiere una excepción del administrador.`
-                      : `Faltan ${formatUsd(Math.max(0, Number(crmContext.minimumOrderAmountUsd ?? 0) - commercialSubtotalAfterDiscountUsd))} en otros productos. Mientras tanto, el producto conserva su precio normal.`}
+                      : 'El producto conserva su precio normal hasta completar la compra mínima.'}
                 </p>
               </div>
               {crmFulfillments.length > 0 ? (
