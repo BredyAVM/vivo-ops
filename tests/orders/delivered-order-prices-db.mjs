@@ -38,6 +38,18 @@ await db.exec(migration);
 await db.exec('create trigger crm_order_items_guard before insert or update on order_items for each row execute function app_private.crm_order_item_guard_v1()');
 await db.exec('alter table orders add column is_price_locked boolean default false; create function is_master() returns boolean language sql as $$select false$$');
 await db.exec(await readFile(new URL('./fixtures/delivered-pricing-triggers.sql',import.meta.url),'utf8'));
+await db.exec(`create table public.delivery_settlements(id bigint primary key);
+  revoke all on public.delivery_settlements from public,anon,authenticated;
+  alter table public.delivery_settlements enable row level security;
+  create or replace function public.get_order_financial_state(bigint,date,numeric)returns table(delivery_reference_date date)
+  language sql stable as $$select case when count(*)>=0 then '2026-10-03'::date end from public.delivery_settlements$$;
+  create function public.get_orders_financial_state(p_order_ids bigint[],p_operation_date date,p_active_bs_rate numeric)
+  returns table(delivery_reference_date date)language sql stable security definer set search_path=''as $$
+    select f.delivery_reference_date from public.orders o cross join lateral
+      public.get_order_financial_state(o.id,p_operation_date,p_active_bs_rate)f
+    where o.id=any(p_order_ids)and auth.uid()is not null and public.has_role('admin')$$;
+  revoke all on function public.get_orders_financial_state(bigint[],date,numeric)from public,anon;
+  grant execute on function public.get_orders_financial_state(bigint[],date,numeric)to authenticated;`);
 
 async function reset() {
   await db.exec(`reset role; truncate orders,products,order_items,advisor_commission_periods,advisor_commission_closures,money_movements,payment_reports,inventory_movements,client_fund_movements,order_admin_adjustments restart identity;
@@ -58,6 +70,12 @@ async function snapshot() { return (await db.query("select jsonb_build_object('m
 
 test('delivered prices: atomic, authorized, customer-only adjustment', async(t)=>{
   try {
+    await t.test('reproduces private settlement permission failure and rolls back before the reader fix',async()=>{
+      await reset();const before=await snapshot();await db.exec('set role authenticated');
+      await assert.rejects(save(),/permission denied for table delivery_settlements/);await db.exec('reset role');
+      assert.deepEqual(await snapshot(),before);assert.equal((await db.query('select total_usd from orders')).rows[0].total_usd,'13');
+    });
+    await db.exec(await readFile(new URL('../../supabase/migrations/20261128232241_delivered_price_authorized_financial_reader_v1.sql',import.meta.url),'utf8'));
     await t.test('uses existing authenticated grants and preserves stock, payments, delivery, item IDs and unrelated metadata',async()=>{
       await reset(); const before=await snapshot(); await db.exec('set role authenticated');
       const result=await save(); assert.equal(result.totalUsd,11);assert.equal(result.totalBs,9460);assert.deepEqual(result.closures,[{id:1,periodId:1}]);
@@ -69,6 +87,14 @@ test('delivered prices: atomic, authorized, customer-only adjustment', async(t)=
     await t.test('retry returns the same result; edited payload cannot reuse the operation',async()=>{
       await reset(); const first=await save();assert.deepEqual(await save(),first);assert.equal((await db.query('select count(*) n from order_admin_adjustments')).rows[0].n,1);
       await assert.rejects(save([{itemId:1,unitPriceUsd:6}]),/otro ajuste/);
+    });
+    await t.test('authenticated admin can set delivered delivery to zero while settlement table access stays denied',async()=>{
+      await reset();const before=await snapshot();await db.exec('set role authenticated');
+      const result=await save([{itemId:2,unitPriceUsd:0}]);assert.equal(result.totalUsd,10);assert.equal(result.totalBs,8600);
+      assert.equal((await db.query("select has_table_privilege('authenticated','public.delivery_settlements','SELECT')as allowed")).rows[0].allowed,false);
+      await db.exec('reset role');assert.deepEqual(await snapshot(),before);
+      assert.equal((await db.query('select status from orders')).rows[0].status,'delivered');
+      assert.equal(Number((await db.query('select line_total_usd from order_items where id=2')).rows[0].line_total_usd),0);
     });
     await t.test('discount and tax are recomputed; delivery customer price is also editable',async()=>{
       await reset();await db.exec(`update orders set extra_fields=jsonb_set(extra_fields,'{pricing}',extra_fields->'pricing'||'{"discount_enabled":true,"discount_pct":10,"invoice_tax_pct":16}')`);
