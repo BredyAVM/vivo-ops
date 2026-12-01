@@ -1,4 +1,7 @@
 'use client';
+import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, validateDeliveryQuantity, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
+import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+
 import { clientCommercialTypeLabel } from '@/lib/clients/commercial-classification';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -239,6 +242,7 @@ export function CounterQuickSalePanel({
   const [cartItems, setCartItems] = useState<CounterQuickSaleCartItem[]>([]);
   const [muerdemeEdit, setMuerdemeEdit] = useState<{ key: string; quote: MenuOrderQuote } | null>(null);
   const [muerdemeSalesEnabled, setMuerdemeSalesEnabled] = useState<boolean | null>(null);
+  const [deliveryDistance, setDeliveryDistance] = useState('');
   const [configProductId, setConfigProductId] = useState<number | null>(null);
   const [configAlias, setConfigAlias] = useState('');
   const [configSelections, setConfigSelections] = useState<Array<{
@@ -306,7 +310,7 @@ export function CounterQuickSalePanel({
   const filteredProducts = useMemo(() => {
     if (availabilityLoading && availabilityByProductId.size === 0) return [];
     const term = productSearch.trim().toLocaleLowerCase('es-VE');
-    const sellableProducts = products.filter(
+    const sellableProducts = currentDeliveryCatalog(products).filter(
       (product) => !isCounterProductSuspended(availabilityByProductId.get(product.id)),
     );
     if (!term) return sellableProducts.slice(0, 80);
@@ -532,7 +536,7 @@ export function CounterQuickSalePanel({
     const productId = Number(selectedProductId || 0);
     const product = productsById.get(productId);
     const productConfigComponents = componentsByParentId.get(productId) ?? [];
-    const itemQty = toDecimalInput(qty);
+    const itemQty = isKilometerDelivery(product) ? toDecimalInput(deliveryDistance) : toDecimalInput(qty);
 
     if (!product) {
       setLocalError('Selecciona un producto valido.');
@@ -549,6 +553,7 @@ export function CounterQuickSalePanel({
       setLocalError('Indica una cantidad valida.');
       return;
     }
+    try { if (isKilometerDelivery(product)) parseDeliveryKilometers(deliveryDistance); validateDeliveryQuantity(product.sku, itemQty); } catch (cause) { setLocalError(cause instanceof Error ? cause.message : 'Revisa la distancia.'); return; }
     const availability = availabilityByProductId.get(product.id);
     const protectedMaximum = Number(availability?.protected_maximum_quantity);
     const existingQuantity = cartItems
@@ -590,7 +595,7 @@ export function CounterQuickSalePanel({
       {
         id: `cart-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         productId,
-        qty,
+        qty: String(itemQty),
         notes: itemNotes.trim(),
         editableDetailLines: buildComponentDetailLines(productConfigComponents, {
           totalMultiplier: itemQty,
@@ -1123,12 +1128,12 @@ export function CounterQuickSalePanel({
               placeholder={availabilityTargetAt ? 'Buscar producto' : 'Primero define fecha y hora'}
               className="rounded-[8px] border border-[#303044] bg-[#111118] px-3 py-2 text-sm text-[#F5F5F7] outline-none placeholder:text-[#666878] focus:border-[#FEEF00]/70 disabled:cursor-not-allowed disabled:opacity-55"
             />
-            <input
+            {isKilometerDelivery(selectedProduct) ? <DeliveryDistanceField value={deliveryDistance} onChange={setDeliveryDistance} onEnter={addCartItem} unitPrice={selectedProduct?.sourcePriceAmount ?? selectedProduct?.basePriceUsd ?? 0} /> : <input
               value={qty}
               onChange={(event) => setQty(event.target.value)}
               inputMode="decimal"
               className="rounded-[8px] border border-[#303044] bg-[#111118] px-3 py-2 text-sm text-[#F5F5F7] outline-none focus:border-[#FEEF00]/70"
-            />
+            />}
           </div>
           {productSearch.trim() ? (
             <div className="max-h-[210px] overflow-y-auto rounded-[8px] border border-[#242433] bg-[#111118]">
@@ -1144,6 +1149,7 @@ export function CounterQuickSalePanel({
                     key={product.id}
                     type="button"
                     onClick={() => {
+                      setDeliveryDistance('');
                       setSelectedProductId(String(product.id));
                       setProductSearch(product.name);
                     }}
@@ -1154,7 +1160,7 @@ export function CounterQuickSalePanel({
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-[#F5F5F7]">{product.name}</div>
+                        <div className="truncate text-sm font-semibold text-[#F5F5F7]">{deliveryCatalogLabel(product.name, product.sku)}</div>
                         <div className="mt-0.5 text-xs text-[#9FA0AA]">
                           {product.unitsPerService > 0 ? `${product.unitsPerService} und/serv` : 'Sin unidades'} -{' '}
                           {moneyUsd(product.basePriceUsd)} / {moneyBs(product.basePriceBs)}
@@ -1178,7 +1184,7 @@ export function CounterQuickSalePanel({
           {selectedProduct ? (
             <div className="rounded-[8px] border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-sm">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="font-semibold text-emerald-100">{selectedProduct.name}</div>
+                <div className="font-semibold text-emerald-100">{deliveryCatalogLabel(selectedProduct.name, selectedProduct.sku)}</div>
                 {selectedProduct.isDetailEditable ? (
                   <span className="rounded-full border border-emerald-200/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-100">
                     Armable
@@ -1305,7 +1311,7 @@ export function CounterQuickSalePanel({
               <div className="divide-y divide-[#242433]">
                 {lineRows.map((row) => (
                   <div key={row.item.id} className="grid gap-2 p-3 sm:grid-cols-[60px_1fr_145px_auto]">
-                    <div className="text-sm font-semibold text-[#FEEF00]">x{qtyLabel(row.qty)}</div>
+                    <div className="text-sm font-semibold text-[#FEEF00]">{isKilometerDelivery(row.product) ? `${qtyLabel(row.qty)} km` : `x${qtyLabel(row.qty)}`}</div>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold">{row.item.menuQuote?.title || row.product?.name || 'Producto'}</div>
                       <div className="mt-1 text-xs text-[#9FA0AA]">

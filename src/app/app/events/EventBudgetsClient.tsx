@@ -1,4 +1,7 @@
 'use client';
+import { currentDeliveryCatalog, isKilometerDelivery, isNewDelivery, parseDeliveryKilometers, validateDeliveryQuantity, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
+import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+
 
 import Link from '@/components/navigation/ContextLink';
 import { useMemo, useState, useTransition } from 'react';
@@ -127,8 +130,8 @@ export default function EventBudgetsClient({
 
   const visibleProducts = useMemo(() => {
     const query = normalizeSearch(productSearch);
-    if (!query) return products;
-    return products.filter((product) => normalizeSearch(`${product.name} ${product.sku || ''}`).includes(query));
+    if (!query) return currentDeliveryCatalog(products);
+    return currentDeliveryCatalog(products).filter((product) => normalizeSearch(`${product.name} ${product.sku || ''}`).includes(query));
   }, [productSearch, products]);
   const deliveryProductIds = useMemo(
     () => new Set(products.filter((product) => product.isDelivery).map((product) => product.id)),
@@ -220,6 +223,8 @@ export default function EventBudgetsClient({
       setError('Selecciona un producto y escribe una cantidad válida.');
       return;
     }
+    try { if (isKilometerDelivery(product)) parseDeliveryKilometers(componentQty); validateDeliveryQuantity(product.sku, qty); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Revisa la distancia.'); return; }
+    if (isNewDelivery(product) && components.some(item => deliveryProductIds.has(item.productId))) { setError('El pedido ya tiene un delivery. Retíralo antes de seleccionar otro.'); return; }
     setComponents((current) => {
       const existing = current.find((component) => component.productId === product.id);
       if (existing) {
@@ -361,8 +366,8 @@ export default function EventBudgetsClient({
             <div className="rounded-xl border border-[#262631] bg-[#0D0D12] p-3">
               <div className="text-sm font-semibold">Productos y servicios incluidos</div>
               <div className="mt-2 grid gap-2 lg:grid-cols-[1.5fr_100px_180px_auto]">
-                <div><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} className={fieldClass('mb-2')} placeholder="Filtrar catálogo" /><select value={selectedProductId} onChange={(event) => setSelectedProductId(event.target.value ? Number(event.target.value) : '')} className={fieldClass()}><option value="">Seleccionar producto</option>{visibleProducts.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></div>
-                <input value={componentQty} onChange={(event) => setComponentQty(event.target.value)} inputMode="decimal" className={fieldClass('self-end')} placeholder="Cantidad" />
+                <div><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} className={fieldClass('mb-2')} placeholder="Filtrar catálogo" /><select value={selectedProductId} onChange={(event) => setSelectedProductId(event.target.value ? Number(event.target.value) : '')} className={fieldClass()}><option value="">Seleccionar producto</option>{visibleProducts.map((product) => <option key={product.id} value={product.id}>{deliveryCatalogLabel(product.name, product.sku)}</option>)}</select></div>
+                {isKilometerDelivery(products.find(p => p.id === Number(selectedProductId))) ? <DeliveryDistanceField value={componentQty} onChange={setComponentQty} onEnter={addComponent} unitPrice={0.5} /> : <input value={componentQty} onChange={(event) => setComponentQty(event.target.value)} inputMode="decimal" className={fieldClass('self-end')} placeholder="Cantidad" />}
                 <select value={componentMode} onChange={(event) => setComponentMode(event.target.value as EventPreparationMode)} className={fieldClass('self-end')}><option value="kitchen">Preparar en cocina</option><option value="on_site">Freír en el sitio</option><option value="not_applicable">No requiere preparación</option></select>
                 <button type="button" onClick={addComponent} className="self-end rounded-xl bg-[#FFFF00] px-4 py-2.5 text-sm font-bold text-black">Agregar</button>
               </div>

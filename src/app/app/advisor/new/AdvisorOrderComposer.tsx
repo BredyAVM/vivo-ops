@@ -1,4 +1,7 @@
 'use client';
+import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
+import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+
 import { countsTowardCrmMinimum, dailyBenefitConflict, isDeliveryProduct } from '@/lib/crm/benefit-eligibility';
 
 import { type FormEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
@@ -617,6 +620,8 @@ function formatDraftItemWhatsAppLine(item: DraftItem) {
   const normalizedName = normalizeSnapshotText(item.product_name_snapshot) || 'Item';
   const isDelivery = isDeliveryCatalogItemName(normalizedName);
 
+  const kmLabel = deliveryLineLabel(normalizedName, item.sku_snapshot, item.qty);
+  if (kmLabel) return `${WHATSAPP_PRIMARY_BULLET} ${kmLabel}: ${price}`;
   if (isDelivery) {
     return `${WHATSAPP_PRIMARY_BULLET} ${formatWhatsAppQuantity(item.qty)} ${normalizedName}: ${price}`;
   }
@@ -1520,6 +1525,7 @@ export default function AdvisorOrderComposer({
   const [authUserId, setAuthUserId] = useState('');
   const [authUserLabel, setAuthUserLabel] = useState('Asesor');
   const [products, setProducts] = useState<ProductRow[]>([]);
+  const [deliveryDistance, setDeliveryDistance] = useState('');
   const [productComponents, setProductComponents] = useState<ProductComponentRow[]>([]);
   const [productSearch, setProductSearch] = useState('');
   const [muerdemeEdit, setMuerdemeEdit] = useState<{ key: string; quote: MenuOrderQuote } | null>(null);
@@ -1920,7 +1926,7 @@ export default function AdvisorOrderComposer({
   const filteredProducts = useMemo(() => {
     const query = deferredProductSearch.trim().toLowerCase();
     if (!query) return [];
-    return products
+    return currentDeliveryCatalog(products)
       .filter(
         (product) =>
           product.is_active !== false &&
@@ -3140,6 +3146,8 @@ export default function AdvisorOrderComposer({
   }
 
   function chooseProduct(product: ProductRow) {
+    if (!currentDeliveryCatalog(products).some(item => item.id === product.id)) { setError('Selecciona una de las nuevas tarifas Delivery 1 a 5.'); return; }
+    setDeliveryDistance('');
     setSelectedProductId(product.id);
     setProductSearch(product.name);
     setProductActiveIndex(filteredProducts.findIndex((row) => row.id === product.id));
@@ -3454,12 +3462,13 @@ export default function AdvisorOrderComposer({
       return;
     }
 
-    const quantity = parseQuantityValue(qty);
+    const quantity = isKilometerDelivery(selectedProduct) ? parseQuantityValue(deliveryDistance) : parseQuantityValue(qty);
     if (!Number.isFinite(quantity) || quantity <= 0) {
       setError('La cantidad debe ser mayor que cero.');
       return;
     }
 
+    try { if (isKilometerDelivery(selectedProduct)) parseDeliveryKilometers(deliveryDistance); validateDeliveryQuantity(selectedProduct.sku, quantity); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Revisa la distancia.'); return; }
     const availability = availabilityByProductId.get(selectedProduct.id);
     const protectedMaximum = Number(availability?.protected_maximum_quantity);
     const existingQuantity = draftItems
@@ -4800,7 +4809,7 @@ export default function AdvisorOrderComposer({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium text-[#F5F7FB]">
-                            {renderHighlightedText(product.name, productSearch, `product-name-${product.id}`)}
+                            {renderHighlightedText(deliveryCatalogLabel(product.name, product.sku), productSearch, `product-name-${product.id}`)}
                           </div>
                           <div className="mt-1 text-xs text-[#8B93A7]">
                             {renderHighlightedText(product.sku || 'Sin codigo', productSearch, `product-sku-${product.id}`)} | ${Number(product.base_price_usd ?? 0).toFixed(2)}
@@ -4858,9 +4867,9 @@ export default function AdvisorOrderComposer({
 
           <div className="grid grid-cols-[1fr_156px] gap-2">
             <div className="rounded-[16px] border border-[#232632] bg-[#0F131B] px-3.5 py-3 text-sm text-[#F5F7FB]">
-              {selectedProduct ? selectedProduct.name : 'Selecciona producto'}
+              {selectedProduct ? deliveryCatalogLabel(selectedProduct.name, selectedProduct.sku) : 'Selecciona producto'}
             </div>
-            <div className="grid grid-cols-[44px_minmax(52px,1fr)_44px] gap-2">
+            {isKilometerDelivery(selectedProduct) ? <DeliveryDistanceField value={deliveryDistance} onChange={setDeliveryDistance} onEnter={() => void addDraftItem()} unitPrice={Number(selectedProduct?.source_price_amount ?? 0)} /> : <div className="grid grid-cols-[44px_minmax(52px,1fr)_44px] gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -4897,7 +4906,7 @@ export default function AdvisorOrderComposer({
               >
                 +
               </button>
-            </div>
+            </div>}
           </div>
 
           {selectedProduct ? (
@@ -5010,7 +5019,7 @@ export default function AdvisorOrderComposer({
                 <div key={item.localId} className="rounded-[18px] border border-[#232632] bg-[#0F131B] px-3.5 py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-[#F5F7FB]">{item.product_name_snapshot}</div>
+                      <div className="truncate text-sm font-medium text-[#F5F7FB]">{deliveryLineLabel(item.product_name_snapshot, item.sku_snapshot, item.qty) ?? item.product_name_snapshot}</div>
                       <div className="mt-1 text-xs text-[#8B93A7]">
                         {item.qty} x {formatBs(unitBs)}
                       </div>

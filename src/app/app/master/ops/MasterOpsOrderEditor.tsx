@@ -1,4 +1,7 @@
 "use client";
+import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, isNewDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
+import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+
 import { allocateCoupon } from '@/lib/crm/coupon';
 import CouponSelector from '@/components/crm/CouponSelector';
 import { countsTowardCrmMinimum, dailyBenefitConflict, isDeliveryProduct } from "@/lib/crm/benefit-eligibility";
@@ -65,13 +68,13 @@ type Props = {
   onSaved: () => void;
 };
 
-function OrderQuantityInput({ qty, readOnly, title, onCommit }: {
-  qty: number; readOnly: boolean; title?: string; onCommit: (raw: string) => void;
+function OrderQuantityInput({ qty, readOnly, title, label, onCommit }: {
+  qty: number; readOnly: boolean; title?: string; label?: string; onCommit: (raw: string) => void;
 }) {
   const [text, setText] = useState(String(qty));
   return <input
     className={fieldClass()}
-    aria-label="Cantidad"
+    aria-label={label ?? "Cantidad"}
     value={text}
     onFocus={selectInputValue}
     onChange={event => setText(event.target.value)}
@@ -93,7 +96,7 @@ type ClientSearchResult = {
   phone?: string | null;
   client_type?: string | null;
   fund_balance_usd?: number | string | null;
-  recent_addresses?: any;
+  recent_addresses?: unknown;
   billing_company_name?: string | null;
   billing_tax_id?: string | null;
   billing_address?: string | null;
@@ -519,7 +522,7 @@ export default function MasterOpsOrderEditor({
 
   const filteredProducts = useMemo(() => {
     const q = normalizeSearchValue(productSearch);
-    return (data?.catalogItems ?? [])
+    return currentDeliveryCatalog(data?.catalogItems ?? [])
       .filter((item) => item.isActive && item.discretionaryAllowed !== false)
       .filter((item) => {
         if (!q) return true;
@@ -713,7 +716,7 @@ export default function MasterOpsOrderEditor({
     const qty = toNumber(rawValue, Number.NaN);
     const catalogItem = catalogById.get(item.productId) ?? null;
     const original = data?.order.items.find(row => row.orderItemId === item.orderItemId);
-    const addedQty = original ? historicalQuantityAddition(original, qty, catalogItem) : 0;
+    const addedQty = original && !isNewDelivery(catalogItem) ? historicalQuantityAddition(original, qty, catalogItem) : 0;
     if (original && catalogItem && addedQty > 0 && form) {
       const snapshot = calculateOrderLineSnapshot({ sourceCurrency: catalogItem.sourcePriceCurrency,
         sourceAmount: catalogItem.sourcePriceAmount, quantity: addedQty, fxRate,
@@ -739,7 +742,7 @@ export default function MasterOpsOrderEditor({
       item.adminPriceOverrideUsd == null &&
       catalogItem != null &&
       Number.isFinite(qty) &&
-      qty > 0 && (!original || qty > original.qty);
+      qty > 0 && (!original || qty > original.qty) && !(original && isNewDelivery(catalogItem));
     patchItem(item.localId, {
       qty,
       ...(shouldRefreshCatalogPrice
@@ -801,6 +804,7 @@ export default function MasterOpsOrderEditor({
   }
 
   function selectProduct(product: MasterOpsEditCatalogItem) {
+    setDeliveryDistance('');
     setSelectedProductId(product.id);
     setProductSearch(product.name);
     setError(null);
@@ -818,7 +822,7 @@ export default function MasterOpsOrderEditor({
       return;
     }
     const firstMatch =
-      (data?.catalogItems ?? [])
+      currentDeliveryCatalog(data?.catalogItems ?? [])
         .filter((item) => item.isActive && item.discretionaryAllowed !== false)
         .find((item) => normalizeSearchValue(`${item.name} ${item.sku ?? ""}`).includes(query)) ?? null;
     setSelectedProductId(firstMatch?.id ?? "");
@@ -935,11 +939,13 @@ export default function MasterOpsOrderEditor({
     } catch (err) { setError(err instanceof Error ? err.message : "No se pudo agregar el beneficio."); }
   }
 
+  const [deliveryDistance, setDeliveryDistance] = useState('');
+
   function addProduct() {
     if (!form) return;
     const productId = Number(selectedProductId || 0);
     const product = catalogById.get(productId);
-    const qty = toNumber(productQty, 0);
+    const qty = isKilometerDelivery(product) ? toNumber(deliveryDistance, Number.NaN) : toNumber(productQty, 0);
 
     if (!product) {
       setError("Selecciona un producto.");
@@ -953,6 +959,7 @@ export default function MasterOpsOrderEditor({
       setError("La cantidad debe ser mayor a 0.");
       return;
     }
+    try { if (isKilometerDelivery(product)) parseDeliveryKilometers(deliveryDistance); validateDeliveryQuantity(product.sku, qty); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Revisa la distancia.'); return; }
     if (product.isDetailEditable) {
       if (qty !== 1) {
         setError("Los productos configurables se cargan uno por uno.");
@@ -1179,6 +1186,7 @@ export default function MasterOpsOrderEditor({
       setError("Revisa el asesor y la compra mínima de la jugada antes de guardar.");
       return;
     }
+    try { for (const item of form.items) validateDeliveryQuantity(item.skuSnapshot, item.qty); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Revisa el delivery.'); return; }
     if (!canSave) {
       setError(validationIssues[0]?.message ?? "Faltan datos obligatorios para guardar.");
       return;
@@ -1909,7 +1917,7 @@ export default function MasterOpsOrderEditor({
                                     type="button"
                                     onClick={() => selectProduct(product)}
                                   >
-                                    <span className="font-semibold">{product.name}</span>
+                                    <span className="font-semibold">{deliveryCatalogLabel(product.name, product.sku)}</span>
                                     <span className="ml-2 text-xs text-[#8A8A96]">{product.sku || "Sin SKU"}</span>
                                     <span className="float-right text-xs text-[#B7B7C2]">
                                       {product.sourcePriceCurrency === "VES"
@@ -1926,7 +1934,7 @@ export default function MasterOpsOrderEditor({
                         ) : null}
                         {selectedProduct ? (
                           <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
-                            Seleccionado: <span className="font-semibold">{selectedProduct.name}</span>
+                            Seleccionado: <span className="font-semibold">{deliveryCatalogLabel(selectedProduct.name, selectedProduct.sku)}</span>
                           </div>
                         ) : (
                           <div className="mt-2 text-xs text-[#8A8A96]">
@@ -1934,14 +1942,14 @@ export default function MasterOpsOrderEditor({
                           </div>
                         )}
                       </div>
-                      <input
+                      {isKilometerDelivery(selectedProduct) ? <DeliveryDistanceField value={deliveryDistance} onChange={setDeliveryDistance} onEnter={addProduct} unitPrice={selectedProduct?.sourcePriceAmount ?? 0} /> : <input
                         ref={productQtyRef}
                         className={fieldClass()}
                         value={productQty}
                         onChange={(event) => setProductQty(event.target.value)}
                         inputMode="decimal"
                         placeholder="Cant."
-                      />
+                      />}
                       <button
                         className="rounded-xl border border-[#FEEF00] bg-[#FEEF00] px-3 py-2 text-sm font-semibold text-[#0B0B0D] disabled:opacity-50"
                         type="button"
@@ -1965,7 +1973,7 @@ export default function MasterOpsOrderEditor({
                             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_82px_120px_auto] md:items-start">
                               <div className="min-w-0">
                                 <div className="font-semibold text-[#F5F5F7]">
-                                  {item.qty} {item.productNameSnapshot}
+                                  {deliveryLineLabel(item.productNameSnapshot, item.skuSnapshot, item.qty) ?? `${item.qty} ${item.productNameSnapshot}`}
                                 </div>
                                 <div className="mt-1 text-xs text-[#8A8A96]">
                                   Unit. {money(item.unitPriceUsdSnapshot)} / {bs(itemUnitBs)}
@@ -1982,6 +1990,7 @@ export default function MasterOpsOrderEditor({
                               <OrderQuantityInput
                                 key={`${item.localId}:${item.qty}`}
                                 qty={item.qty}
+                                label={isKilometerDelivery({sku: item.skuSnapshot}) ? "Distancia en km" : "Cantidad"}
                                 onCommit={raw => updateItemQuantity(item, raw)}
                                 readOnly={Boolean(product?.isDetailEditable) || isCrmBenefit}
                                 title={product?.isDetailEditable ? "Los productos configurables se cargan una unidad a la vez." : undefined}

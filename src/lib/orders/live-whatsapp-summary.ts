@@ -1,3 +1,4 @@
+import { deliveryLineLabel } from '../domain/delivery-tariffs.ts';
 import { getOrderMoneySnapshot } from './order-money.ts';
 import { getPaymentMethodLabel } from './order-labels.ts';
 import {
@@ -54,7 +55,7 @@ export function buildLiveOrderWhatsAppSummary(value: unknown) {
       const prefix = item.product_type === 'service' ? 'Serv. ' : '';
       const label = units ? `${prefix}${cleanWhatsAppUnitsFromName(name)} (${formatWhatsAppQuantity(units)} und)` : name;
       return {
-        text: `- ${formatWhatsAppQuantity(qty)} ${label}: ${formatWhatsAppItemPrice(qty, item.line_total_usd as number)}`,
+        text: `- ${deliveryLineLabel(name, text(item.sku_snapshot), qty) ?? `${formatWhatsAppQuantity(qty)} ${label}`}: ${formatWhatsAppItemPrice(qty, item.line_total_usd as number)}`,
         detailLines: text(item.notes).split(/\r?\n/).map(line => line.trim()).filter(Boolean),
         priority: {productType: text(item.product_type), productName: name, inventoryGroup: text(item.inventory_group),
           internalRiderPayUsd: Number(item.internal_rider_pay_usd || 0)},

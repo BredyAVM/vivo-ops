@@ -1,4 +1,7 @@
 ﻿'use client';
+import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
+import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { copyLiveOrderWhatsApp } from '@/lib/orders/copy-live-whatsapp';
@@ -3064,6 +3067,8 @@ function lineTextWhatsAppStyle(line: OrderLine) {
   const bs = fmtBs(line.qty * line.priceBs);
   const isDelivery = !!line.isDelivery || line.name.toLowerCase().startsWith('delivery');
 
+  const kmLabel = deliveryLineLabel(line.name, null, line.qty);
+  if (kmLabel) return `• ${kmLabel}: ${bs}`;
   if (isDelivery) return `• ${formatWhatsAppQuantity(line.qty)} ${line.name}: ${bs}`;
 
   if (units !== null) {
@@ -11099,13 +11104,15 @@ const closeCreateOrderConfig = () => {
   setCreateOrderConfigEditingLocalId(null);
 };
 
+const [createOrderDistance, setCreateOrderDistance] = useState('');
 const handleAddCreateOrderItem = () => {
+  const quantity = isKilometerDelivery(catalogItems.find(p => p.id === createOrderSelectedProductId)) ? Number(createOrderDistance.replace(',', '.')) : createOrderQty;
   if (createOrderSelectedProductId === '') {
     showToast('error', 'Selecciona un producto.');
     return;
   }
 
-  if (!Number.isFinite(createOrderQty) || createOrderQty <= 0) {
+  if (!Number.isFinite(quantity) || quantity <= 0) {
     showToast('error', 'La cantidad debe ser mayor a 0.');
     return;
   }
@@ -11116,18 +11123,19 @@ const handleAddCreateOrderItem = () => {
     return;
   }
 
+  try { if (isKilometerDelivery(product)) parseDeliveryKilometers(createOrderDistance); validateDeliveryQuantity(product.sku, quantity); } catch (cause) { showToast('error', cause instanceof Error ? cause.message : 'Revisa la distancia.'); return; }
   const productConfigComponents = componentsByParentId.get(product.id) ?? [];
   const sourceCurrency = product.sourcePriceCurrency === 'VES' ? 'VES' : 'USD';
   const snapshot = calculateOrderLineSnapshot({
     sourceCurrency,
     sourceAmount: Number(product.sourcePriceAmount || 0),
-    quantity: createOrderQty,
+    quantity: quantity,
     fxRate: createOrderFxRateNumber,
     fallbackUnitUsd: Number(product.basePriceUsd || 0),
   });
 
   if (product.isDetailEditable) {
-    if (createOrderQty !== 1) {
+    if (quantity !== 1) {
       showToast('error', 'Los productos configurables se cargan uno por uno. Debes usar cantidad 1.');
       return;
     }
@@ -11138,6 +11146,7 @@ const handleAddCreateOrderItem = () => {
     setCreateOrderProductActiveIndex(-1);
     setCreateOrderSelectedProductId('');
     setCreateOrderQty(1);
+  setCreateOrderDistance('');
 
     return;
   }
@@ -11149,13 +11158,13 @@ setCreateOrderDraftItems((prev) => [
     productId: product.id,
     skuSnapshot: product.sku || null,
     productNameSnapshot: product.name,
-    qty: createOrderQty,
+    qty: quantity,
     sourcePriceCurrency: sourceCurrency,
     sourcePriceAmount: Number(product.sourcePriceAmount || 0),
     unitPriceUsdSnapshot: snapshot.unitUsd,
     lineTotalUsd: snapshot.lineUsd,
     editableDetailLines: buildComponentDetailLines(productConfigComponents, {
-      totalMultiplier: createOrderQty,
+      totalMultiplier: quantity,
     }),
     adminPriceOverrideUsd: null,
     adminPriceOverrideReason: null,
@@ -11181,6 +11190,7 @@ setCreateOrderDraftItems((prev) => [
   setCreateOrderProductActiveIndex(-1);
   setCreateOrderSelectedProductId('');
   setCreateOrderQty(1);
+  setCreateOrderDistance('');
 
   setTimeout(() => {
     createOrderProductSearchRef.current?.focus();
@@ -11857,7 +11867,7 @@ const handleClearAdjustedCreateOrderItemPrice = (localId: string) => {
   );
 };
 
-const createOrderFilteredProducts = catalogItems
+const createOrderFilteredProducts = currentDeliveryCatalog(catalogItems)
   .filter((item) => item.isActive && item.accessScope !== 'admin_internal')
   .filter((item) => !isCrmOnlyCatalogProduct({ type: item.type, extra_fields: { catalog_access_scope: item.accessScope } }))
   .filter((item) => {
@@ -27568,7 +27578,7 @@ deliveryAssignMode === 'external' ? (
     <>
 
               <div className="text-sm font-medium text-[#F5F5F7]">
-                {repairDisplayText(item.name)}
+                {deliveryCatalogLabel(repairDisplayText(item.name), item.sku)}
               </div>
 <div className="mt-1 text-xs text-[#8A8A96]">
   {item.unitsPerService > 0 ? `${item.unitsPerService} und/serv` : '—'} ·{' '}
@@ -27602,6 +27612,7 @@ deliveryAssignMode === 'external' ? (
   </div>
 
   <div>
+    {isKilometerDelivery(createOrderSelectedCatalogItem) ? <DeliveryDistanceField value={createOrderDistance} onChange={setCreateOrderDistance} onEnter={handleAddCreateOrderItem} unitPrice={createOrderSelectedCatalogItem?.sourcePriceAmount ?? 0} /> : <>
     <label className="mb-1 block text-xs text-[#8A8A96]">Cantidad</label>
     <input
       ref={createOrderQtyRef}
@@ -27616,6 +27627,7 @@ deliveryAssignMode === 'external' ? (
       type="number"
       className="w-full rounded-xl border border-[#242433] bg-[#0B0B0D] px-3 py-2 text-sm text-[#F5F5F7]"
     />
+    </>}
   </div>
 
   <div className="flex items-end">
@@ -27650,7 +27662,7 @@ deliveryAssignMode === 'external' ? (
                 </div>
 
 <div>
-  <div className="text-[13px] font-medium text-[#F5F5F7]">{repairDisplayText(item.productNameSnapshot)}</div>
+  <div className="text-[13px] font-medium text-[#F5F5F7]">{deliveryLineLabel(repairDisplayText(item.productNameSnapshot), item.skuSnapshot, item.qty) ?? repairDisplayText(item.productNameSnapshot)}</div>
 
   {getVisibleEditableDetailLines(item.editableDetailLines).length > 0 ? (
     <div className="mt-1.5 space-y-0.5 text-[11px] text-[#B7B7C2]">
@@ -27662,7 +27674,7 @@ deliveryAssignMode === 'external' ? (
 </div>
 
 <FieldInput
-  label="Cantidad"
+  label={isKilometerDelivery({sku: item.skuSnapshot}) ? "Distancia (km)" : "Cantidad"}
   value={String(item.qty)}
   onChange={(value) =>
     handleUpdateCreateOrderItemQty(

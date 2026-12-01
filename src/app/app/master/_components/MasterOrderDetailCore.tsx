@@ -1,4 +1,5 @@
 "use client";
+import { deliveryLineLabel } from "@/lib/domain/delivery-tariffs";
 
 import type { ReactNode } from "react";
 import PaymentRateReview from '@/components/orders/PaymentRateReview';
@@ -276,6 +277,8 @@ export function masterOrderLineText(line: MasterOrderDetailLine, displayCurrency
     ? formatWhatsAppItemPrice(line.qty, line.lineTotalUsd)
     : formatMasterOrderBs(orderDetailLineBs(line));
 
+  const kmLabel = deliveryLineLabel(line.name, null, line.qty);
+  if (kmLabel) return `${kmLabel}: ${bs}`;
   if (isDelivery) return `${formatWhatsAppQuantity(line.qty)} ${line.name}: ${bs}`;
 
   if (units !== null) {

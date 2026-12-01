@@ -1,4 +1,5 @@
 'use client';
+import { currentDeliveryCatalog, isKilometerDelivery } from '@/lib/domain/delivery-tariffs';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -830,7 +831,7 @@ export function OrderDetail({
                 order.items.map((item) => (
                   <div key={item.id} className="grid gap-2 py-2 sm:grid-cols-[56px_1fr_84px]">
                     <div className="rounded-[8px] border border-[#FEEF00]/35 bg-[#FEEF00]/10 px-2 py-1 text-center text-sm font-bold text-[#FEEF00]">
-                      x{qtyLabel(item.qty)}
+                      {isKilometerDelivery({name:item.name}) ? `${qtyLabel(item.qty)} km` : `x${qtyLabel(item.qty)}`}
                     </div>
                     <div>
                       <div className="text-sm font-semibold">{item.name}</div>
@@ -1503,7 +1504,7 @@ function CounterPickupItemsEditor({
     if (availabilityLoading && availabilityByProductId.size === 0) return [];
     const term = productSearch.trim().toLocaleLowerCase('es-VE');
     if (!term) return [];
-    return products
+    return currentDeliveryCatalog(products)
       .filter(
         (product) => !isCounterProductSuspended(availabilityByProductId.get(product.id)),
       )

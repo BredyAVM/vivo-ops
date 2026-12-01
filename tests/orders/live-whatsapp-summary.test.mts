@@ -21,6 +21,14 @@ function snapshot() {
   };
 }
 
+test('kilometer delivery is described as one route with distance and the complete line amount', () => {
+  const data = snapshot();
+  data.items[0] = {...data.items[0], qty:12.5, product_name_snapshot:'Delivery 5 por km', line_total_usd:6.25};
+  const result = buildLiveOrderWhatsAppSummary(data);
+  assert.match(result,/Delivery 5 por km · 12,5 km: \$6.25/);
+  assert.doesNotMatch(result,/12,5 Delivery/);
+});
+
 test('a new copy follows unpaid, reported, confirmed, reversed and partial payment states', () => {
   const data = snapshot();
   assert.match(buildLiveOrderWhatsAppSummary(data), /\*Estatus de pago:\* Pendiente/);
