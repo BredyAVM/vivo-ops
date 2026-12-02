@@ -61,3 +61,86 @@ test('independent portions and decimal extras use integer cents without floating
   const a=defaultMenuOrderSelection(entry);a.extras=[{entryId:ids.extra,variantKey:'standard',quantity:1}];
   const b=defaultMenuOrderSelection(entry);assert.equal(quoteMenuOrder(graph,a).unitUsd,0.3);assert.equal(quoteMenuOrder(graph,b).unitUsd,0.1);
 });
+import { approvedMenu, approvedMenuIds, approvedUntrackedRecipe } from '../../scripts/data/muerdeme-menu-20261202.ts';
+import { burgerFriesOptions, selectBurgerFries } from '../../src/lib/brands/burger-fries-options.ts';
+import { buildMenuStockSnapshot, menuStockSignature } from '../../src/lib/brands/inventory-menu.ts';
+import { parseMenuDocument } from '../../src/lib/brands/menu-model.ts';
+import { prepareApprovedMenuSql } from '../../scripts/prepare-muerdeme-menu-20261202.ts';
+
+const approvedGraph = { salesEnabled: false, entries: approvedMenu.map((e, i) => ({ ...e, revision: 1,
+  updatedAt: '2026-12-02T12:00:00Z', productId: e.document.kind === 'extra' ? null : 500 + i })) };
+const approvedRecipes = approvedGraph.entries.flatMap(e => e.document.variants.map(v => ({
+  entryId: e.entryId, variantKey: v.key, revision: 1, signature: menuStockSignature(e.document.kind, v), document: approvedUntrackedRecipe,
+})));
+
+test('approved real menu contains five burgers, two extras and 120 g fries; all prices are explicit', () => {
+  assert.equal(approvedMenu.length, 8);
+  const expected = [[5.99, 7.99], [5.49, 7.49], [5.49, 7.49], [5.49, 7.49], [6.99, 8.99]];
+  for (const e of approvedMenu) assert.deepEqual(parseMenuDocument(e.document), e.document);
+  approvedMenu.filter(e => e.document.kind === 'burger').forEach((e, index) => {
+    assert.deepEqual(e.document.variants.map(v => v.priceUsd), [...expected[index], ...expected[index].map(p => Number((p + 1).toFixed(2)))]);
+    assert.equal(burgerFriesOptions(e.document)?.length, 2);
+  });
+  const pork = approvedMenu.find(e => e.entryId === approvedMenuIds.porkStyle)!;
+  for (const v of pork.document.variants) {
+    assert.ok(v.burger!.ingredients.some(i => i.key === 'beef' && !i.removable));
+    assert.ok(v.burger!.ingredients.some(i => i.key === 'cheese'));
+    assert.ok(v.burger!.ingredients.some(i => i.key === 'pork'));
+  }
+});
+
+test('optional fries belong to their burger, add exactly USD 1 and preserve that burger customizations', () => {
+  const e = approvedGraph.entries.find(e => e.entryId === approvedMenuIds.muerdeme)!;
+  const options = burgerFriesOptions(e.document)!;
+  const plain = defaultMenuOrderSelection(e);
+  assert.deepEqual(plain.extras, []); assert.deepEqual(plain.removed, []);
+  assert.equal(quoteMenuOrder(approvedGraph, plain).unitUsd, 5.99);
+  const edited = { ...plain, removed: ['onion'], extras: [{ entryId: approvedMenuIds.bacon, variantKey: 'standard', quantity: 1 }] };
+  const withFries = selectBurgerFries(edited, options[0], true);
+  assert.equal(quoteMenuOrder(approvedGraph, withFries).unitUsd, 7.99);
+  assert.deepEqual(withFries.removed, ['onion']); assert.deepEqual(withFries.extras, edited.extras);
+  assert.equal(quoteMenuOrder(approvedGraph, plain).unitUsd, 5.99, 'another hamburger must not change');
+  const double = selectBurgerFries(withFries, options[1], true);
+  assert.equal(quoteMenuOrder(approvedGraph, double).unitUsd, 9.99);
+  assert.deepEqual(double.removed, ['onion']);
+  assert.equal(quoteMenuOrder(approvedGraph, selectBurgerFries(double, options[1], false)).unitUsd, 8.99);
+  const fries = approvedGraph.entries.find(e => e.entryId === approvedMenuIds.fries)!;
+  assert.equal(quoteMenuOrder(approvedGraph, defaultMenuOrderSelection(fries)).unitUsd, 2);
+});
+
+test('all approved presentations and extras produce clear kitchen instructions without inventory deductions', () => {
+  assert.equal(approvedRecipes.length, 23);
+  for (const e of approvedGraph.entries.filter(e => e.document.kind !== 'extra')) {
+    for (const v of e.document.variants) {
+      const selection = defaultMenuOrderSelection(e, v.key);
+      if (v.burger) {
+        selection.removed = ['onion'];
+        selection.extras = v.burger.extras.map(extra => ({ entryId: extra.entryId, variantKey: extra.variantKey, quantity: 1 }));
+      }
+      const quote = quoteMenuOrder(approvedGraph, selection);
+      assert.equal(quote.unitUsd, Number((v.priceUsd! + (v.burger ? 2 : 0)).toFixed(2)));
+      const preview = buildMenuStockSnapshot(approvedGraph, quote, approvedRecipes, []);
+      assert.equal(preview.status, 'ready'); assert.deepEqual(preview.lines, []); assert.deepEqual(preview.issues, []);
+      assert.equal(preview.kitchen.filter(k => k.kind === 'fries').length, v.burger?.includedFries || e.document.kind === 'fries' ? 1 : 0);
+      if (v.burger) { assert.equal(preview.kitchen[0].removed.length, 1); assert.equal(preview.kitchen[0].extras.length, 2); }
+    }
+  }
+});
+
+test('legacy, ambiguous or physically different variants retain the original presentation selector', () => {
+  const document = structuredClone(approvedMenu.find(e => e.entryId === approvedMenuIds.muerdeme)!.document);
+  document.variants[2].burger!.ingredients.push({ key: 'other', label: 'Otro ingrediente', removable: true });
+  assert.equal(burgerFriesOptions(document), null);
+  const ambiguous = structuredClone(approvedMenu.find(e => e.entryId === approvedMenuIds.muerdeme)!.document);
+  ambiguous.variants.push({ ...structuredClone(ambiguous.variants[2]), key: 'duplicate' });
+  assert.equal(burgerFriesOptions(ambiguous), null);
+  assert.equal(burgerFriesOptions(approvedMenu[2].document), null);
+});
+
+test('real menu import defaults to rollback and refuses to overwrite an existing catalogue', () => {
+  const sql = prepareApprovedMenuSql('00000000-0000-4000-8000-000000000001');
+  assert.match(sql, /rollback;$/); assert.match(sql, /Catalogue is no longer empty/);
+  assert.match(sql, /admin_muerdeme_menu_save_v2/); assert.match(sql, /admin_muerdeme_inventory_recipe_save_v1/);
+  assert.doesNotMatch(sql, /create table|alter table|update public\.products|sales_enabled\s*=\s*true/i);
+  assert.throws(() => prepareApprovedMenuSql("'broken'"), /administrator UUID/);
+});

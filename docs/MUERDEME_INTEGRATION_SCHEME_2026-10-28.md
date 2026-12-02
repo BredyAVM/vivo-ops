@@ -53,11 +53,11 @@ Por ejemplo, un mismo combo podrá contener una doble cheeseburger sin pepinillo
 
 Los retiros de ingredientes serán opciones estructuradas vinculadas a cada hamburguesa, además de poder mostrarse en texto. Las notas libres servirán para aclaraciones adicionales. La composición de cocina y el futuro cálculo de receta deben poder interpretar qué se prepara realmente; un cambio en una hamburguesa no se aplicará automáticamente a todas las demás.
 
-## Papas y menú pendiente
+## Papas y menú aprobado
 
-Las papas podrán venderse solas o como acompañamiento si el menú lo contempla. Para agrandarlas se configurarán los tamaños y su diferencia de precio: cambiar una porción incluida no debe cobrar dos porciones completas. Si no hay acompañamiento incluido, se añadirá una porción con su precio completo.
+Menú real cargado el 2 de diciembre de 2026: cinco hamburguesas simples/dobles, papas de 120 g y extras de tocineta y queso americano. Las papas son opcionales y pertenecen a cada hamburguesa: añadirlas cuesta USD 1; vendidas solas cuestan USD 2. Cada extra cuesta USD 1. La ventana conserva los cambios de cada hamburguesa al añadir o quitar sus papas. La descripción y los precios aprobados están en [Menú comercial real](MUERDEME_MENU_REAL_2026-12-02.md).
 
-Las pruebas de recetas incluyen Original y Oklahoma simple y doble; otras recetas y presentaciones siguen en evaluación. Los gramajes de prueba de papas, las alternativas de Tradicional, Bacon y Pulled Pork y las simulaciones de precio no se convertirán automáticamente en productos activos. Antes de cargar el menú hacen falta las presentaciones comerciales finales, los extras permitidos, los tamaños de papas, las bebidas, la composición y las opciones de cada combo y sus precios.
+Los ejemplos de pruebas anteriores no se convierten en productos reales. Este menú no define combos ni bebidas nuevas. Por decisión de Administración, Muérdeme comienza sin control ni descuento de inventario: sus presentaciones y extras se registran explícitamente como `untracked`, sin insumos ni saldos nuevos. Esto no cambia el inventario de VIVO ni el de sus bebidas. La apertura de ventas sigue pendiente.
 
 ## Clientes y canales
 
@@ -140,8 +140,8 @@ Los seis grupos anteriores son áreas funcionales. La secuencia de entrega detal
 | 8 | Canales y tipos de cliente | Implementado |
 | 9 | [Venta rápida de Counter](MUERDEME_BLOCK_9_COUNTER_2026-11-02.md) | Implementado; venta aún en preparación |
 | 10 | [Administración del catálogo durante la operación](MUERDEME_BLOCK_10_LIVE_CATALOG_2026-11-02.md) | Implementado; no activa ventas |
-| 11 | Carga y aprobación del menú comercial real | Pendiente |
-| 12 | Recetas, existencias y preparación física reales | Pendiente |
+| 11 | [Carga del menú comercial real](MUERDEME_MENU_REAL_2026-12-02.md) | Cargado; ventas cerradas |
+| 12 | Preparación física y alcance de inventario | Composiciones reales cargadas; sin inventario por decisión de Administración. Control de insumos diferido |
 | 13 | Excepciones, modificaciones y repetición de pedidos | Pendiente |
 | 14 | Alcance VIVO de metas y seguimiento CRM | Pendiente |
 | 15 | Indicadores por marca y total del negocio | Pendiente |

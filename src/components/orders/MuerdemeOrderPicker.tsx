@@ -5,6 +5,7 @@ import { loadMuerdemeOrderMenu, quoteMuerdemeOrderProduct, searchMuerdemeOrderMe
 import { defaultMenuOrderSelection, menuUnit, quoteMenuOrder, type MenuOrderQuote, type MenuOrderSelection,
   type MenuUnitChoice, type OrderMenuGraph } from '@/lib/brands/order-menu';
 import { menuKindLabels } from '@/lib/brands/menu-model';
+import { burgerFriesOptions, selectBurgerFries } from '@/lib/brands/burger-fries-options';
 import dynamic from 'next/dynamic';
 const MuerdemePreparationPreview = dynamic(() => import('./MuerdemePreparationPreview'));
 
@@ -13,7 +14,7 @@ const button = 'inline-flex min-h-11 items-center justify-center rounded-lg bord
 const money = (amount: number) => `USD ${amount.toFixed(2).replace('.', ',')}`;
 type SearchResult = Awaited<ReturnType<typeof searchMuerdemeOrderMenu>>;
 
-function UnitOptions({ unit, graph, onChange }: { unit: MenuUnitChoice; graph: OrderMenuGraph; onChange: (next: MenuUnitChoice) => void }) {
+function UnitOptions({ unit, graph, onChange, compactFries = false }: { unit: MenuUnitChoice; graph: OrderMenuGraph; onChange: (next: MenuUnitChoice) => void; compactFries?: boolean }) {
   const entry = graph.entries.find(e => e.entryId === unit.entryId);
   const variant = entry?.document.variants.find(v => v.key === unit.variantKey);
   if (!entry || !variant) return <p role="alert">Presentación no disponible. Vuelve a seleccionarla.</p>;
@@ -47,7 +48,7 @@ function UnitOptions({ unit, graph, onChange }: { unit: MenuUnitChoice; graph: O
         })}
       </fieldset> : null}
     </> : null}
-    {friesRef && fries ? <label className="grid gap-1 text-[#BDBDC7]">{burger ? `Papas incluidas · ${burger.includedFries?.quantity} porción(es)` : 'Tamaño de papas'}
+    {friesRef && fries && !(compactFries && !upgrades.length) ? <label className="grid gap-1 text-[#BDBDC7]">{burger ? `Papas incluidas · ${burger.includedFries?.quantity} porción(es)` : 'Tamaño de papas'}
       <select className={field} value={unit.friesUpgrade ?? ''} onChange={e => onChange({ ...unit, friesUpgrade: e.target.value || null })}>
         <option value="">{fries.document.variants.find(v => v.key === friesRef.variantKey)?.label} · incluido</option>
         {upgrades.map(u => <option key={u.toKey} value={u.toKey}>{fries.document.variants.find(v => v.key === u.toKey)?.label} · +{money(u.supplementUsd * (burger?.includedFries?.quantity ?? 1))}</option>)}
@@ -63,16 +64,32 @@ export function MuerdemeProductConfigurator({ graph, initial, onCancel, onConfir
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const root = graph.entries.find(e => e.entryId === selection.entryId)!;
+  const friesOptions = burgerFriesOptions(root.document);
+  const friesOption = friesOptions?.find(o => o.plain.key === selection.variantKey || o.withFries.key === selection.variantKey);
+  const hasFries = friesOption?.withFries.key === selection.variantKey;
+  const sideRef = friesOption?.withFries.burger?.includedFries;
+  const sideEntry = graph.entries.find(e => e.entryId === sideRef?.entryId);
+  const sideLabel = sideEntry?.document.variants.find(v => v.key === sideRef?.variantKey)?.label;
   let quote: MenuOrderQuote | null = null, issue = '';
   try { quote = quoteMenuOrder(graph, selection); } catch (err) { issue = err instanceof Error ? err.message : 'Revisa las opciones.'; }
   return <section aria-label={`Configurar ${root.document.name}`} className="min-w-0 space-y-3 rounded-lg border border-[#FFFF00]/40 bg-[#111117] p-3 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium text-[#DEDEE6]">{root.document.name}</h3>
       <span className="font-medium text-[#FFFF00]" aria-live="polite">{quote ? money(quote.unitUsd) : 'Revisar opciones'}</span></div>
-    <label className="grid gap-1 text-[#BDBDC7]">Presentación<select className={field} value={selection.variantKey} disabled={busy}
-      onChange={e => setSelection(defaultMenuOrderSelection(root, e.target.value))}>{root.document.variants.map(v => <option key={v.key} value={v.key}>
+    <label className="grid gap-1 text-[#BDBDC7]">Presentación<select className={field} value={friesOption?.plain.key ?? selection.variantKey} disabled={busy}
+      onChange={e => {
+        const option = friesOptions?.find(o => o.plain.key === e.target.value);
+        setSelection(option ? selectBurgerFries(selection, option, hasFries) : defaultMenuOrderSelection(root, e.target.value));
+      }}>{(friesOptions?.map(o => o.plain) ?? root.document.variants).map(v => <option key={v.key} value={v.key}>
         {v.label} · {v.priceUsd === null ? 'Precio pendiente' : money(v.priceUsd)}</option>)}</select></label>
     <fieldset disabled={busy} className="min-w-0 space-y-2">
-      {root.document.kind !== 'combo' ? <UnitOptions unit={selection} graph={graph} onChange={unit => setSelection({ ...unit, slots: selection.slots })} /> :
+      {root.document.kind !== 'combo' ? <>
+        <UnitOptions unit={selection} graph={graph} compactFries={Boolean(friesOption)} onChange={unit => setSelection({ ...unit, slots: selection.slots })} />
+        {friesOption ? <label className="flex min-h-11 items-center gap-2 text-[#DEDEE6]">
+          <input type="checkbox" className="accent-[#FFFF00]" checked={hasFries}
+            onChange={e => setSelection(selectBurgerFries(selection, friesOption, e.target.checked))} />
+          <span>Añadir papas{sideLabel ? ` · ${sideLabel}` : ''} · +{money(friesOption.supplementUsd)}</span>
+        </label> : null}
+      </> :
         root.document.comboGroups.flatMap(group => Array.from({ length: group.quantity }, (_, position) => {
           const slot = selection.slots.find(s => s.groupKey === group.key && s.position === position)!;
           const component = graph.entries.find(e => e.entryId === slot.entryId);

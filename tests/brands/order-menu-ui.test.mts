@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { orderMenuGraph, ids } from './order-menu-fixtures.ts';
 import { defaultMenuOrderSelection } from '../../src/lib/brands/order-menu.ts';
+import { approvedMenu, approvedMenuIds } from '../../scripts/data/muerdeme-menu-20261202.ts';
 const stub='data:text/javascript,export async function loadMuerdemeOrderMenu(){};export async function quoteMuerdemeOrderProduct(){};export async function searchMuerdemeOrderMenu(){};';
 Reflect.get(nodeModule,'registerHooks')({resolve(s,c,next){
  if(s==='next/dynamic')return{url:'data:text/javascript,export default function dynamic(){return function Deferred(){return null;}}',shortCircuit:true};
@@ -20,6 +21,17 @@ Reflect.get(nodeModule,'registerHooks')({resolve(s,c,next){
 }});
 const {default:Picker,MuerdemeProductConfigurator:Configurator}=await import('../../src/components/orders/MuerdemeOrderPicker.tsx');
 const graph=orderMenuGraph();
+
+test('approved burger UI shows only simple/double plus optional 120 g fries at USD 1, initially unchecked',()=>{
+ const approved={salesEnabled:false,entries:approvedMenu.map((e,i)=>({...e,revision:1,updatedAt:'2026-12-02T12:00:00Z',productId:e.document.kind==='extra'?null:500+i}))};
+ const entry=approved.entries.find(e=>e.entryId===approvedMenuIds.muerdeme)!;
+ const html=renderToStaticMarkup(createElement(Configurator,{graph:approved,initial:defaultMenuOrderSelection(entry),onCancel:()=>{},onConfirm:()=>{}}));
+ assert.ok(html.includes('Añadir papas')); assert.ok(html.includes('120 g')); assert.ok(html.includes('+USD 1,00'));
+ assert.match(html,/<option value="single" selected="">/); assert.match(html,/<option value="double">/);
+ assert.doesNotMatch(html,/<option value="(?:single|double)_fries">/);
+ assert.match(html,/<input type="checkbox"[^>]*\/><span>Añadir papas/);
+ assert.doesNotMatch(html,/<input[^>]*checked=""[^>]*\/><span>Añadir papas/);
+});
 test('menu picker starts closed without automatic data or administrative links',()=>{
  const html=renderToStaticMarkup(createElement(Picker,{onAdd:()=>{}}));assert.ok(html.includes('Muérdeme · menú'));
  assert.doesNotMatch(html,/Consultar menú|Desde USD|Administrar catálogo/);assert.match(html,/aria-expanded="false"/);
