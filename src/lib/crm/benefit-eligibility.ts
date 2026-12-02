@@ -9,9 +9,10 @@ export function countsTowardCrmMinimum(input: {
   productName?: string | null;
   sku?: string | null;
   isCrmBenefit?: boolean;
+  isMuerdeme?: boolean;
   lineUsd: number;
 }) {
-  return !input.isCrmBenefit && input.lineUsd > 0 && !isDeliveryProduct(input.productName, input.sku);
+  return !input.isMuerdeme && !input.isCrmBenefit && input.lineUsd > 0 && !isDeliveryProduct(input.productName, input.sku);
 }
 
 export function dailyBenefitConflict(

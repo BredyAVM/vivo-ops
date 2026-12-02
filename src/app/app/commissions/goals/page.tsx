@@ -430,7 +430,7 @@ export default async function AdvisorGoalAdministrationPage({ searchParams }: { 
         <div className="mx-auto flex max-w-[1500px] flex-col gap-4 px-5 py-5 md:flex-row md:items-center md:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-[-0.04em]">Metas y porcentajes</h1>
+              <h1 className="text-2xl font-semibold tracking-[-0.04em]">Metas y porcentajes · VIVO</h1>
               <span className="rounded-full border border-[#F0D000]/35 bg-[#F0D000]/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#F7DA66]">
                 Simulación auditable
               </span>
@@ -784,7 +784,7 @@ export default async function AdvisorGoalAdministrationPage({ searchParams }: { 
                         </div>
                       </summary>
                       <div className="border-t border-[#2A2A33] bg-[#0D0D11] px-4 py-4">
-                        <p className="text-xs text-[#9595A1]">Facturación y cierres incluyen entregados; obsequios puros no cuentan.</p>
+                        <p className="text-xs text-[#9595A1]">Solo compras VIVO entregadas. En pedidos mixtos cuenta la parte VIVO; Muérdeme y obsequios puros no suman. La cobranza exige completar el pago de la orden.</p>
                         {advisor.warning ? <div className="mt-3 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">{advisor.warning}</div> : null}
                         <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                           <MetricCard label="Facturación" metric={advisor.metrics.billing} moneyValues points={metricPoints(displayedScore, 'billing')} projection={simulation.mode === 'projection'} />

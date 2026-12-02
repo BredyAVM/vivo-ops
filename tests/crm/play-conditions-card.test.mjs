@@ -7,8 +7,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 // Render the actual TSX component without adding a browser bundle or dependency.
-const nodeRequire=createRequire(import.meta.url);
 function compile(relativePath, dependencies={}) {
+  const nodeRequire=createRequire(new URL(relativePath,import.meta.url));
   const source=readFileSync(new URL(relativePath,import.meta.url),'utf8');
   const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const exports={};
@@ -16,7 +16,8 @@ function compile(relativePath, dependencies={}) {
   return exports;
 }
 const helper=compile('../../src/lib/crm/play-conditions.ts');
-const Card=compile('../../src/app/app/advisor/plays/PlayConditionsCard.tsx',{'@/lib/crm/play-conditions':helper}).default;
+const coupon=compile('../../src/lib/crm/coupon.ts');
+const Card=compile('../../src/app/app/advisor/plays/PlayConditionsCard.tsx',{'@/lib/crm/play-conditions':helper,'@/lib/crm/coupon':coupon}).default;
 const play={starts_at:'2026-10-01T04:00:00Z',ends_at:'2026-11-01T03:59:59.999Z',status:'active',benefit_selection_mode:'single',purchase_requirement_mode:'none',minimum_order_amount_usd:null,benefit_recurrence_mode:'once',benefit_fulfillment:'any'};
 const benefit={id:1,name:'Single Pack de 6',quantity:1,benefitValueUsd:4,advisorCostUsd:1.5,upgrades:[{id:8,name:'Single Pack de 8',customerDifferenceUsd:2}]};
 

@@ -253,7 +253,7 @@ export default async function AdvisorClientsPage({ searchParams }: { searchParam
       <PageIntro
         eyebrow="CRM del asesor"
         title="Tu cartera"
-        description="Clientes asignados con compras históricas y recientes actualizadas al momento."
+        description="Clientes compartidos entre marcas. Las señales de compra de esta cartera corresponden a VIVO."
         action={<StatusBadge label={`Ritmo ${cadenceWindow}`} tone="neutral" />}
       />
 

@@ -1679,7 +1679,7 @@ export default function AdvisorOrderComposer({
         fallbackUnitUsd: Number(item.unit_price_usd_snapshot || 0),
       });
       const funded=fundedOrderSnapshot(snapshot,item.reward,item.qty,fxRateNumber);
-      return countsTowardCrmMinimum({ productName: item.product_name_snapshot, isCrmBenefit: Boolean(item.crm_benefit), lineUsd: funded.lineUsd }) ? sum + funded.lineUsd : sum;
+      return countsTowardCrmMinimum({ productName: item.product_name_snapshot, isMuerdeme: hasMenuOrderDetails(item.editable_detail_lines), isCrmBenefit: Boolean(item.crm_benefit), lineUsd: funded.lineUsd }) ? sum + funded.lineUsd : sum;
     }, 0);
     return Number((subtotal * (1 - (discountEnabled ? discountPctNumber : 0) / 100)).toFixed(2));
   }, [discountEnabled, discountPctNumber, draftItems, fxRateNumber]);

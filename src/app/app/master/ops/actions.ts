@@ -2302,7 +2302,7 @@ async function prepareMasterOpsOrderSave(
 
   if (newCrmContext && (newCrmItems.length || newCrmContext.coupon)) {
     const commercialSubtotalUsd = recalculatedItems
-      .filter((item) => countsTowardCrmMinimum({ productName: item.productNameSnapshot, sku: item.skuSnapshot, isCrmBenefit: Boolean(item.crmPlayMemberId), lineUsd: item.lineTotalUsd }))
+      .filter((item) => countsTowardCrmMinimum({ productName: item.productNameSnapshot, sku: item.skuSnapshot, isMuerdeme: muerdemeQuotes.has(item.productId), isCrmBenefit: Boolean(item.crmPlayMemberId), lineUsd: item.lineTotalUsd }))
       .reduce((sum, item) => sum + item.lineTotalUsd, 0) * (1 - requestedDiscountPct / 100);
     validateMasterCrmBenefitSelection({
       context: newCrmContext,

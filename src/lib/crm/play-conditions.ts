@@ -1,4 +1,4 @@
-import { readCrmCoupon } from './coupon';
+import { readCrmCoupon } from './coupon.ts';
 
 export type PlayConditionsDefinition = {
   rules_snapshot?: Record<string, unknown> | null;
@@ -55,7 +55,7 @@ export function buildPlayConditions(play: PlayConditionsDefinition, benefits: Pl
   if (coupon) return [
     { label: 'Vigencia', value: playValidityLabel(play) },
     { label: 'Cupón', value: `Hasta $${coupon.maximum_discount_usd.toFixed(2)} en ${coupon.families.map(f => f === 'beverages' ? 'bebidas' : 'delivery').join(' o ')} · límite compartido` },
-    { label: 'Compra mínima', value: `$${Number(play.minimum_order_amount_usd ?? 0).toFixed(2)} en productos pagados · sin envío ni productos bonificados` },
+    { label: 'Compra mínima', value: `$${Number(play.minimum_order_amount_usd ?? 0).toFixed(2)} en productos VIVO pagados · sin envío ni productos bonificados` },
     { label: 'Uso permitido', value: 'Una vez, en un solo pedido · sin saldo acumulable' },
     { label: 'Combinación', value: `${coupon.families.length > 1 ? 'Puede combinar bebidas y un envío' : 'Solo la familia indicada'} · el cliente paga el exceso` },
     { label: 'Cargo al asesor', value: coupon.economics.review_status === 'approved' ? `Hasta $${Number(coupon.economics.advisor_contribution_usd).toFixed(2)} · proporcional al cupón utilizado` : 'Pendiente de revisión' },
@@ -68,7 +68,7 @@ export function buildPlayConditions(play: PlayConditionsDefinition, benefits: Pl
       : play.benefit_selection_mode === 'multiple' ? `Puede combinar hasta ${benefits.length} beneficios`
       : `Elige 1 de ${benefits.length} beneficios` },
     { label: 'Compra mínima', value: play.purchase_requirement_mode === 'minimum_order'
-      ? `$${Number(play.minimum_order_amount_usd ?? 0).toFixed(2)} en productos · sin delivery ni obsequios`
+      ? `$${Number(play.minimum_order_amount_usd ?? 0).toFixed(2)} en productos VIVO · sin delivery ni obsequios`
       : 'Sin compra requerida' },
     { label: 'Uso permitido', value: play.benefit_recurrence_mode === 'daily'
       ? '1 por cliente y día de entrega · repetible en otros días'

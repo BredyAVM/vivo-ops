@@ -558,7 +558,7 @@ export default function MasterOpsOrderEditor({
   const crmAdvisorMatches = Boolean(currentCrmContext?.advisorUserId &&
     form?.attributedAdvisorUserId === currentCrmContext.advisorUserId);
   const crmAdvisor = data?.advisors.find((advisor) => advisor.id === currentCrmContext?.advisorUserId);
-  const crmCommercialSubtotal = calculatedItems.filter((item) => countsTowardCrmMinimum({ productName: item.productNameSnapshot, sku: item.skuSnapshot, isCrmBenefit: Boolean(item.crmPlayMemberId), lineUsd: item.lineTotalUsd }))
+  const crmCommercialSubtotal = calculatedItems.filter((item) => countsTowardCrmMinimum({ productName: item.productNameSnapshot, sku: item.skuSnapshot, isMuerdeme: hasMenuOrderDetails(item.editableDetailLines), isCrmBenefit: Boolean(item.crmPlayMemberId), lineUsd: item.lineTotalUsd }))
     .reduce((sum, item) => sum + item.lineTotalUsd, 0) * (1 - (form?.discountEnabled ? toNumber(form.discountPct, 0) : 0) / 100);
   const crmMinimum = currentCrmContext?.purchaseRequirementMode === "minimum_order"
     ? Number(currentCrmContext.minimumOrderAmountUsd || 0) : 0;

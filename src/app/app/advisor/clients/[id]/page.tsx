@@ -491,7 +491,7 @@ export default async function AdvisorClientProfilePage({
       <PageIntro
         eyebrow="Ficha comercial"
         title={profile.client.full_name?.trim() || 'Cliente sin nombre'}
-        description={`${profile.client.phone?.trim() || 'Sin teléfono'} · Datos vivos y seguimiento de CRM.`}
+        description={`${profile.client.phone?.trim() || 'Sin teléfono'} · Seguimiento comercial VIVO. Cliente compartido entre marcas.`}
         action={profile.classification.is_new_client ? <StatusBadge label="Cliente nuevo" tone="success" /> : undefined}
       />
 
@@ -536,7 +536,7 @@ export default async function AdvisorClientProfilePage({
         />
       </div>
 
-      <SectionCard title="Resumen vivo" subtitle={`Actualizado ${dateTimeLabel(profile.generated_at)}`}>
+      <SectionCard title="Resumen VIVO" subtitle={`Actualizado ${dateTimeLabel(profile.generated_at)}`}>
         <dl className="grid grid-cols-2 gap-3 text-xs">
           <div><dt className="text-[#747E91]">Primera compra</dt><dd className="mt-1 text-[#E2E6EF]">{dateLabel(profile.metrics.first_purchase_on)}</dd></div>
           <div><dt className="text-[#747E91]">Ticket promedio</dt><dd className="mt-1 text-[#E2E6EF]">{profile.metrics.average_ticket_usd == null ? 'Sin dato' : moneyFormatter.format(numberValue(profile.metrics.average_ticket_usd))}</dd></div>

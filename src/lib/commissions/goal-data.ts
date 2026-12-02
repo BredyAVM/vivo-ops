@@ -1,4 +1,5 @@
 import type { AuthContext } from '@/lib/auth';
+import { hasVivoGoalPurchase } from '../brands/vivo-goal-scope.ts';
 import { loadEligibleCommissionAdvisors } from './advisor-eligibility.ts';
 import { withPublishedAdvisorGoalTargets } from './goal-application.ts';
 import { readAdvisorGoalPublicationSnapshot } from './goal-snapshot.ts';
@@ -205,6 +206,7 @@ async function loadCollectionByAdvisorId(params: {
   closures: ClosureDbRow[];
   cutoffDate: string;
   strictCurrent?: boolean;
+  vivoOnly?: boolean;
 }) {
   const ordersByAdvisorId = new Map<string, AdvisorGoalCollectionSnapshotOrder[]>();
   const orderIds: number[] = [];
@@ -213,7 +215,24 @@ async function loadCollectionByAdvisorId(params: {
     ordersByAdvisorId.set(closure.advisor_user_id, orders);
     orderIds.push(...orders.map((order) => order.orderId));
   }
-  const uniqueOrderIds = Array.from(new Set(orderIds));
+  let uniqueOrderIds = Array.from(new Set(orderIds));
+  if (params.vivoOnly) {
+    const excluded = new Set<number>();
+    for (let index = 0; index < uniqueOrderIds.length; index += 100) {
+      const result = await params.supabase.from('commercial_order_facts')
+        .select('source_record_id, vivo_scope')
+        .eq('fact_origin', 'live')
+        .in('source_record_id', uniqueOrderIds.slice(index, index + 100));
+      if (result.error) throw new Error(result.error.message);
+      for (const fact of result.data ?? []) {
+        if (!hasVivoGoalPurchase(fact.vivo_scope)) excluded.add(Number(fact.source_record_id));
+      }
+    }
+    for (const [advisorId, orders] of ordersByAdvisorId) {
+      ordersByAdvisorId.set(advisorId, orders.filter(order => !excluded.has(order.orderId)));
+    }
+    uniqueOrderIds = uniqueOrderIds.filter(id => !excluded.has(id));
+  }
   const entries: AdvisorGoalPaymentRegistrationEntry[] = [];
   const financialStateByOrderId = new Map<number, FinancialStateDbRow>();
 
@@ -397,6 +416,7 @@ export async function loadAdvisorGoalCollectionForClosure(params: {
     supabase: params.supabase,
     closures: [{ id: 0, advisor_user_id: params.advisorUserId, snapshot: params.snapshot }],
     cutoffDate: datePlusDays(params.periodTo, 5),
+    vivoOnly: true,
   });
   return summaries.get(params.advisorUserId) ?? null;
 }
@@ -408,7 +428,7 @@ export async function loadAdvisorGoalCurrentCollection(params: {
   periodTo: string;
 }) {
   const factsResult = await params.supabase
-    .from('commercial_order_facts')
+    .from('commercial_vivo_order_facts')
     .select('source_record_id, source_control, client_id, purchased_at, net_total_usd')
     .eq('fact_origin', 'live')
     .eq('event_kind', 'purchase')
@@ -456,6 +476,7 @@ export async function loadAdvisorGoalCurrentCollection(params: {
     supabase: params.supabase,
     closures: [{ id: 0, advisor_user_id: params.advisorUserId, snapshot: { orders } }],
     cutoffDate: datePlusDays(params.periodTo, 5),
+    vivoOnly: true,
   });
   return summaries.get(params.advisorUserId) ?? null;
 }
@@ -489,6 +510,7 @@ export async function loadAdvisorGoalSimulation(params: {
     supabase: params.supabase,
     closures: (closuresResult.data ?? []) as ClosureDbRow[],
     cutoffDate,
+    vivoOnly: true,
   });
   const simulation = buildAdvisorGoalSimulation({
     periodFrom: params.periodFrom,

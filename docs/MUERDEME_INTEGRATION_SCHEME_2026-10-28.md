@@ -143,7 +143,7 @@ Los seis grupos anteriores son áreas funcionales. La secuencia de entrega detal
 | 11 | [Carga del menú comercial real](MUERDEME_MENU_REAL_2026-12-02.md) | Cargado; ventas cerradas |
 | 12 | Preparación física y alcance de inventario | Composiciones reales cargadas; sin inventario por decisión de Administración. Control de insumos diferido |
 | 13 | [Excepciones, modificaciones y repetición de pedidos](MUERDEME_BLOCK_13_ORDER_CHANGES_2026-12-02.md) | Implementado; ventas cerradas, aceptación operativa final en bloque 16 |
-| 14 | Alcance VIVO de metas y seguimiento CRM | Pendiente |
+| 14 | [Alcance VIVO de metas y seguimiento CRM](MUERDEME_BLOCK_14_VIVO_CRM_GOALS_2026-12-02.md) | Implementado; ventas Muérdeme cerradas |
 | 15 | Indicadores por marca y total del negocio | Pendiente |
 | 16 | Aceptación completa y apertura controlada | Pendiente |
 
