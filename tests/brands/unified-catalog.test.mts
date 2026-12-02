@@ -50,6 +50,10 @@ function driver({ paginated = false, fail = false, disabled = false } = {}) {
     { id: 2, name: 'Malta de lata', family: 'beverages', price: 'US$ 1' },
     { id: 3, name: 'Salsa tártara', family: 'sauces', price: 'US$ 1' },
     { id: 4, name: 'Delivery 1', family: 'delivery', price: 'US$ 2' },
+    { id: 5, name: 'Single Pack (6 UND)', family: 'packs', price: 'US$ 4' },
+    { id: 6, name: 'Combo Baby', family: 'packs', price: 'US$ 20' },
+    { id: 7, name: 'Mini tequeños crudos', family: 'other', price: 'US$ 10' },
+    { id: 8, name: 'Dondy de obsequio', family: 'other', price: 'US$ 0' },
   ];
   const props: any = { choices: allChoices, query: '', disabled,
     onQueryChange(value: string) { props.query = value; props.choices = allChoices.filter(row => catalogSearchText(row.name).includes(catalogSearchText(value))); },
@@ -66,23 +70,40 @@ function driver({ paginated = false, fail = false, disabled = false } = {}) {
   return { render, nodes, text, find, button, click, settle, search, reads, selections, additions, props, Configurator, recover: () => { shouldFail = false; } };
 }
 
-test('families reuse existing groups; Dondys are fried, prefritos and raw stay separate, gifts retain their family', () => {
+test('compact families separate fried products from packs and route raw products, fries and gifts to Others', () => {
   for (const [name, group, type, expected] of [
     ['Dondy (1 UND)', null, 'product', 'fried'], ['Bombys Pre-Fritos', null, 'product', 'prefried'],
-    ['Mini Tequeños Crudos', null, 'product', 'raw'], ['Nuevo refresco', 'beverages', 'product', 'beverages'],
-    ['Salsa tártara 5 oz', null, 'product', 'sauces'], ['Plato degustación', null, 'gambit', 'gifts'],
-    ['Single Pack', null, 'combo', 'fried'], ['Delivery 1', null, 'service', 'delivery'],
+    ['Mini Tequeños Crudos', null, 'product', 'other'], ['Nuevo refresco', 'beverages', 'product', 'beverages'],
+    ['Salsa tártara 5 oz', null, 'product', 'sauces'], ['Plato degustación', null, 'gambit', 'other'],
+    ['Single Pack', null, 'combo', 'packs'], ['Delivery 1', null, 'service', 'delivery'],
+    ['Vivo Box XXL', 'fried', 'product', 'packs'], ['Combo Baby', 'fried', 'combo', 'packs'],
+    ['Chiqui Mix', 'fried', 'promo', 'packs'], ['Papas fritas', 'fried', 'product', 'other'],
   ]) assert.equal(productCatalogFamily({ name: name!, inventoryGroup: group, type }), expected);
 });
 
 test('mount loads no menu, selecting a family loads only the index, and standalone fries are visible', async () => {
   const ui = driver({ paginated: true }); ui.render(); assert.deepEqual(ui.reads, []);
-  ui.click('Papas'); await ui.settle();
+  ui.click('Otros'); await ui.settle();
   assert.deepEqual(ui.reads, ['index:1', 'index:2']);
   assert.ok(ui.text(ui.render()).includes('Papas fritas')); assert.ok(ui.text(ui.render()).includes('Desde US$ 2.00'));
   assert.ok(!ui.text(ui.render()).includes('Mini tequeños fritos'));
   ui.click('Bebidas'); await ui.settle(); assert.equal(ui.reads.length, 2);
   assert.ok(ui.text(ui.render()).includes('Malta de lata')); assert.ok(!ui.text(ui.render()).includes('Papas fritas'));
+});
+
+test('quick filters remain compact without hiding raw products, gifts or standalone fries', async () => {
+  assert.deepEqual(catalogFamilies.map(([, label]) => label), ['Todos','Hamburguesas','Fritos','Packs y combos','Prefritos','Bebidas','Salsas','Delivery','Otros']);
+  const ui = driver(); ui.click('Fritos'); await ui.settle();
+  assert.ok(ui.text(ui.render()).includes('Mini tequeños fritos'));
+  assert.ok(!ui.text(ui.render()).includes('Single Pack (6 UND)'));
+  ui.click('Packs y combos');
+  assert.ok(ui.text(ui.render()).includes('Single Pack (6 UND)')); assert.ok(ui.text(ui.render()).includes('Combo Baby'));
+  assert.ok(!ui.text(ui.render()).includes('Mini tequeños fritos'));
+  ui.click('Otros');
+  for (const name of ['Papas fritas','Mini tequeños crudos','Dondy de obsequio']) assert.ok(ui.text(ui.render()).includes(name));
+  ui.search('crudos'); await ui.settle(); assert.ok(ui.text(ui.render()).includes('Mini tequeños crudos'));
+  ui.search('papas'); await ui.settle(); assert.ok(ui.text(ui.render()).includes('Papas fritas'));
+  assert.deepEqual(ui.selections, []); assert.deepEqual(ui.additions, []);
 });
 
 test('one search crosses families and accents; switching family clears search without adding an item', async () => {

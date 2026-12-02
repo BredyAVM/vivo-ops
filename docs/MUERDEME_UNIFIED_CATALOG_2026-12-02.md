@@ -5,11 +5,11 @@ Implementado el 2 de diciembre de 2026 para Asesor, Counter, Máster y Administr
 ## Uso
 
 1. Completar los datos de entrega que exige el módulo.
-2. Buscar por nombre o tocar una familia: Hamburguesas, Fritos y packs, Prefritos, Crudos, Papas, Bebidas, Salsas, Delivery, Obsequios u Otros.
+2. Buscar por nombre o tocar una familia: Hamburguesas, Fritos, Packs y combos, Prefritos, Bebidas, Salsas, Delivery u Otros. «Todos» permite consultar el conjunto. Crudos, papas y obsequios están en «Otros» y en el buscador, sin botones separados.
 3. Elegir el producto. Los productos VIVO conservan cantidad, armado, favoritos del asesor y avisos existentes. Las hamburguesas abren su presentación, ingredientes y extras.
 4. Revisar la configuración y añadirla. Cancelar no modifica el pedido; editar una hamburguesa conserva las otras configuraciones.
 
-Las papas de 120 g añadidas dentro de una hamburguesa cuestan USD 1 y pertenecen a esa hamburguesa. Las papas seleccionadas en la familia Papas se venden como una partida independiente a USD 2. Los precios se obtienen del menú aprobado, no del producto adaptador con precio cero.
+Las papas de 120 g añadidas dentro de una hamburguesa cuestan USD 1 y pertenecen a esa hamburguesa. Las papas seleccionadas en «Otros» o mediante el buscador se venden como una partida independiente a USD 2. Los precios se obtienen del menú aprobado, no del producto adaptador con precio cero.
 
 ## Auditoría y reutilización
 
@@ -28,7 +28,7 @@ No se crean tablas, columnas, productos, precios ni permisos. No se modifican ó
 ## Verificación
 
 - `npm run test:brands`: 185 pruebas aprobadas, incluidas cotizaciones, autorización, bloqueo de apertura, precios mixtos, conservación de configuración e inventario en PostgreSQL aislado.
-- `npm run test:catalog-ui`: 19 pruebas aprobadas, incluidas 9 nuevas de agrupación, carga diferida, búsqueda sin acentos, páginas, papas solas, selección, cancelación, edición, errores y ausencia de duplicados adaptadores.
+- `npm run test:catalog-ui`: 20 pruebas aprobadas, incluidas 10 de agrupación, filtros compactos, carga diferida, búsqueda sin acentos, páginas, papas solas, selección, cancelación, edición, errores y ausencia de duplicados adaptadores.
 - `npm run test:orders-workspace`: 32 aprobadas; repetición de pedidos, comisiones del editor y reglas CRM adicionales: 25 aprobadas.
 - `npm run test:brand-scope`: 20 aprobadas; `npm run test:commissions`: 100 aprobadas. Algunas pruebas se comparten entre grupos; los resultados no se suman como pruebas únicas.
 - Compilación de producción correcta. Revisión estática de los componentes sin errores; dos advertencias de dependencias de hooks preexistentes en los editores.

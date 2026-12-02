@@ -37,7 +37,8 @@ test('approved burger UI shows only simple/double plus optional 120 g fries at U
 });
 test('unified catalog starts with one search and families, without automatic data or a brand switch',()=>{
  const html=renderToStaticMarkup(createElement(Picker,{onAdd:()=>{},choices:[],query:'',onQueryChange:()=>{},onSelect:()=>{}}));
- for(const label of ['Buscar productos','Hamburguesas','Fritos y packs','Papas','Bebidas','Salsas','Delivery']) assert.ok(html.includes(label));
+ for(const label of ['Buscar productos','Hamburguesas','Fritos','Packs y combos','Prefritos','Bebidas','Salsas','Delivery','Otros']) assert.ok(html.includes(label));
+ assert.doesNotMatch(html,/>Crudos<|>Papas<|>Obsequios<|Fritos y packs/);
  assert.equal((html.match(/<input/g)||[]).length,1);
  assert.doesNotMatch(html,/Consultar menú|Muérdeme · menú|Desde USD|Administrar catálogo/);
 });

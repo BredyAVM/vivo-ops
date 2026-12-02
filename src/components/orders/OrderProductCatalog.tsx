@@ -75,7 +75,7 @@ export default function OrderProductCatalog({ choices, query, onQueryChange, onS
   }, [edit]);
   const needle = catalogSearchText(query);
   const menuRows = (index?.rows ?? []).filter(row => {
-    const rowFamily = row.kind === 'burger' ? 'burgers' : row.kind === 'fries' ? 'fries' : row.kind === 'drink' ? 'beverages' : 'fried';
+    const rowFamily = row.kind === 'burger' ? 'burgers' : row.kind === 'fries' ? 'other' : row.kind === 'drink' ? 'beverages' : 'packs';
     const label = catalogFamilies.find(([key]) => key === rowFamily)?.[1] ?? '';
     return (family === 'all' || family === rowFamily) && catalogSearchText(`${row.name} ${label}`).includes(needle);
   });
@@ -88,7 +88,7 @@ export default function OrderProductCatalog({ choices, query, onQueryChange, onS
     ...menuRows.map(row => ({ key: `menu:${row.entryId}`, name: row.name,
       price: row.fromUsd === null ? 'Precio pendiente' : `Desde US$ ${row.fromUsd.toFixed(2)}`,
       badge: index?.salesEnabled ? null : <span className="text-amber-200">En preparación</span>, detail: row.kind === 'fries' ? 'Porción individual' : undefined,
-      family: row.kind === 'burger' ? 'burgers' : row.kind === 'fries' ? 'fries' : row.kind === 'drink' ? 'beverages' : 'fried',
+      family: row.kind === 'burger' ? 'burgers' : row.kind === 'fries' ? 'other' : row.kind === 'drink' ? 'beverages' : 'packs',
       disabled: !row.productId || row.fromUsd === null, choose: () => { void openMenu(row.entryId); } })),
   ].sort((a, b) => catalogFamilies.findIndex(([key]) => key === a.family) - catalogFamilies.findIndex(([key]) => key === b.family));
   function choose(index: number) { const row = rows[index]; if (!disabled && !busy && !pending && row && !row.disabled) row.choose(); }

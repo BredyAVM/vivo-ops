@@ -26,7 +26,7 @@ const virtual = {
     import Dialog from '@/components/orders/ProductConfigurationDialog';
     import {catalogSearchText} from '@/lib/orders/catalog-families';
     window.fixtureReads=[];
-    const products=[{id:1,name:'Single Pack (6 UND)',price:'US$ 4.00',family:'fried'},{id:2,name:'Malta 250 ml',price:'US$ 1.00',family:'beverages'},{id:3,name:'Salsa tártara 5 oz',price:'US$ 1.00',family:'sauces'},{id:4,name:'Delivery 1',price:'US$ 2.00',family:'delivery'}];
+    const products=[{id:1,name:'Single Pack (6 UND)',price:'US$ 4.00',family:'packs'},{id:2,name:'Malta 250 ml',price:'US$ 1.00',family:'beverages'},{id:3,name:'Salsa tártara 5 oz',price:'US$ 1.00',family:'sauces'},{id:4,name:'Delivery 1',price:'US$ 2.00',family:'delivery'}];
     function App(){const[query,setQuery]=useState(''),[cart,setCart]=useState([]),[pack,setPack]=useState(false),[edit,setEdit]=useState(null);
       return <main className="mx-auto max-w-3xl space-y-4 p-4"><h1 className="text-xl font-semibold">Pedido · catálogo unificado</h1>
         <Catalog query={query} onQueryChange={setQuery} choices={products.filter(p=>catalogSearchText(p.name).includes(catalogSearchText(query)))}
@@ -88,14 +88,14 @@ try {
     const bounds=await dialog.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width+1);
     await dialog.getByRole('button',{name:'Añadir al pedido',exact:true}).click();await dialog.waitFor({state:'hidden'});
     assert.ok(await page.getByRole('region',{name:'Pedido agregado'}).getByText(/US\$ 7.99/).isVisible());
-    await page.getByRole('button',{name:'Papas',exact:true}).click();
+    await page.getByRole('button',{name:'Otros',exact:true}).click();
     await page.getByRole('button',{name:/Papas fritas.*US\$ 2.00/}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Añadir al pedido',exact:true}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     assert.ok(await page.getByRole('region',{name:'Pedido agregado'}).getByText(/US\$ 2.00/).isVisible());
     await page.getByRole('button',{name:'Bebidas',exact:true}).click();
     await page.getByRole('button',{name:/Malta 250 ml/}).click();
-    await page.getByRole('button',{name:'Fritos y packs',exact:true}).click();
+    await page.getByRole('button',{name:'Packs y combos',exact:true}).click();
     await page.getByRole('button',{name:/Single Pack/}).click();
     await page.getByRole('dialog',{name:/Single Pack/}).waitFor();
     await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
