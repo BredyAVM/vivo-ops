@@ -14,6 +14,7 @@ export type EventBudgetComponent = {
   productName: string;
   qty: number;
   preparationMode: EventPreparationMode;
+  selections?: { productId: number; qty: number; productName?: string }[];
 };
 
 export type EventBudgetData = {
@@ -30,6 +31,7 @@ export type EventBudgetData = {
   commissionMode: EventCommissionMode;
   commissionValue: number | null;
   components: EventBudgetComponent[];
+  configuredComponents?: EventBudgetComponent[];
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -76,6 +78,17 @@ export function readEventBudgetPayload(payload: unknown): EventBudgetData | null
     })
     .filter((value): value is EventBudgetComponent => Boolean(value));
 
+  const configuredComponents = Array.isArray(event.configured_components) ? event.configured_components.map((value): EventBudgetComponent | null => {
+    const component = record(value);
+    const productId = number(component.product_id), qty = number(component.qty);
+    if (!Number.isSafeInteger(productId) || productId <= 0 || qty <= 0) return null;
+    return { productId, productName: text(component.product_name), qty, preparationMode: preparationMode(component.preparation_mode),
+      ...(Array.isArray(component.selections) ? { selections: component.selections.map(value => {
+        const part = record(value);
+        return { productId: number(part.product_id), qty: number(part.qty), productName: text(part.product_name) };
+      }) } : {}) };
+  }).filter((value): value is EventBudgetComponent => value !== null) : undefined;
+
   const negotiatedCurrency: EventBudgetCurrency = event.negotiated_currency === 'VES' ? 'VES' : 'USD';
   const fulfillment: EventBudgetFulfillment = event.fulfillment === 'delivery' ? 'delivery' : 'pickup';
   const mode = commissionMode(event.commission_mode);
@@ -97,6 +110,7 @@ export function readEventBudgetPayload(payload: unknown): EventBudgetData | null
       ? Math.max(0, rawCommissionValue ?? 0)
       : null,
     components,
+    ...(configuredComponents ? { configuredComponents } : {}),
   };
 }
 

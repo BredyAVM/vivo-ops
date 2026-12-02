@@ -39,7 +39,7 @@ export default async function EventBudgetsPage() {
   const [productsResult, advisorsResult, rateResult, draftsResult] = await Promise.all([
     ctx.supabase
       .from('products')
-      .select('id, sku, name, type, is_active, internal_rider_pay_usd, extra_fields')
+      .select('id, sku, name, type, is_active, internal_rider_pay_usd, extra_fields, inventory_policy')
       .eq('is_active', true)
       .order('name', { ascending: true })
       .limit(800),
@@ -83,6 +83,7 @@ export default async function EventBudgetsPage() {
     type: string | null;
     internal_rider_pay_usd: number | string | null;
     extra_fields: Record<string, unknown> | null;
+    inventory_policy: string | null;
   }>)
     .filter((product) => {
       const extra = object(product.extra_fields);
@@ -93,6 +94,7 @@ export default async function EventBudgetsPage() {
       sku: product.sku,
       name: text(product.name, `Producto #${product.id}`),
       type: text(product.type, 'product'),
+      requiresConfiguration: product.inventory_policy === 'components',
       isDelivery: number(product.internal_rider_pay_usd) > 0
         || text(product.name).toLowerCase().includes('delivery'),
     }))

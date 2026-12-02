@@ -64,6 +64,12 @@ insert into payment_reports values(1,1,50); insert into commission_closures valu
 select set_config('test.uid','${admin}',false),set_config('test.role','admin',false);
 `);
 await db.exec(readFileSync(new URL('../../supabase/migrations/20261028165146_admin_event_order_operations_v1.sql', import.meta.url), 'utf8'));
+await db.exec(`create function public.inventory_preview_order_sale_v1(oid bigint) returns jsonb language plpgsql as $$begin
+  if exists(select 1 from public.order_item_components c join public.order_items i on i.id=c.order_item_id join public.products p on p.id=c.component_product_id where i.order_id=oid and p.inventory_policy='components') then
+    raise exception 'Unconfigured nested pack'; end if;
+  return '{"lines":[]}'::jsonb;
+end $$;`);
+await db.exec(readFileSync(new URL('../../supabase/migrations/20261202121956_event_pack_configuration_guard.sql', import.meta.url), 'utf8'));
 const query = async (sql, params = []) => (await db.query(sql, params)).rows;
 const role = async name => query("select set_config('test.role',$1,false)", [name]);
 const convert = async id => (await query('select convert_event_budget_atomic_v1($1) result', [id]))[0].result;
@@ -154,5 +160,27 @@ await test('invalid and repeated components, changed tax rules and cancelled ord
   for (const components of [[], [...edits.components, ...edits.components], [{ ...edits.components[0], qty: -1 }]]) await assert.rejects(update(order.id, before.version, { ...edits, components }));
   await assert.rejects(update(order.id, before.version, { ...edits, components: [{ ...edits.components[0], qty: 170 }] }), /deben coincidir/);
   await query("update orders set status='cancelled' where id=$1", [order.id]); await assert.rejects(update(order.id, before.version, edits), /cancelada/);
+});
+await test('unconfigured nested pack aborts conversion atomically and retains the original draft', async () => {
+  await query("insert into products(id,sku,name,inventory_policy,is_detail_editable) values(61,'SINGLE_6','Single Pack (6 und)','components',true)");
+  await draft(14, budget({ components: [{ product_id: 61, product_name: 'Single Pack', qty: 3, preparation_mode: 'kitchen' }] }));
+  const before = await query('select (select count(*) from orders) orders,(select count(*) from order_items) items,(select count(*) from order_admin_adjustments) audits');
+  await assert.rejects(convert(14), /Configura las piezas/);
+  assert.deepEqual(await query('select (select count(*) from orders) orders,(select count(*) from order_items) items,(select count(*) from order_admin_adjustments) audits'), before);
+  assert.equal((await query('select converted_order_id from advisor_order_drafts where id=14'))[0].converted_order_id, null);
+});
+await test('configured packs preserve commercial labels while snapshotting physical units only', async () => {
+  await query("insert into products(id,sku,name,inventory_policy) values(11,'CACH','Cachitas','direct'),(17,'BOMB','Bombis','direct'),(2,'SALSA','Salsa 1oz','self')");
+  const physical = [5,11,17,2].map(product_id => ({ product_id, product_name: 'Pieza', qty: product_id === 2 ? 3 : 6, preparation_mode: 'kitchen' }));
+  await draft(15, budget({ components: physical, configured_components: [{ product_id: 61, product_name: 'Single Pack (6 und)', qty: 3,
+    selections: [5,11,17,2].map(product_id => ({ product_id, product_name: product_id === 2 ? 'Salsa 1oz' : 'Pieza', qty: product_id === 2 ? 1 : 2 })) }] }));
+  const created = await convert(15), data = await read(created.id);
+  assert.equal(data.amount, 189); assert.equal(data.commission_value, 5);
+  const item = (await query('select * from order_items where order_id=$1', [created.id]))[0];
+  assert.match(item.notes, /3 Single Pack \(6 und\) \(por paquete:/);
+  assert.equal((await query('select sum(qty)::int total from order_item_components where order_item_id=$1', [item.id]))[0].total, 21);
+  assert.equal((await query('select count(*)::int total from order_item_components where order_item_id=$1 and component_product_id=61', [item.id]))[0].total, 0);
+  assert.equal((await query('select count(*)::int total from inventory_movements'))[0].total, 0);
+  assert.equal((await convert(15)).id, created.id);
 });
 await db.close();

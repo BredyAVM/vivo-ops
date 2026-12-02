@@ -1,6 +1,9 @@
 'use client';
 import { currentDeliveryCatalog, isKilometerDelivery, isNewDelivery, parseDeliveryKilometers, validateDeliveryQuantity, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
 import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+import dynamic from 'next/dynamic';
+import type { EventPackConfiguration, EventPackSelection } from '@/lib/events/event-pack-configuration';
+const EventPackConfigurator = dynamic(() => import('@/components/orders/EventPackConfigurator'));
 
 
 import Link from '@/components/navigation/ContextLink';
@@ -17,6 +20,7 @@ import {
   convertEventBudgetToOrderAction,
   saveEventBudgetAction,
   searchEventClientsAction,
+  loadEventProductConfigurationAction,
 } from './actions';
 
 type ProductOption = {
@@ -25,6 +29,7 @@ type ProductOption = {
   name: string;
   type: string;
   isDelivery: boolean;
+  requiresConfiguration: boolean;
 };
 type AdvisorOption = { id: string; name: string };
 type EventDraft = {
@@ -55,6 +60,7 @@ type FormComponent = {
   productName: string;
   qty: string;
   preparationMode: EventPreparationMode;
+  selections?: EventPackSelection[];
 };
 
 function fieldClass(className = '') {
@@ -125,6 +131,7 @@ export default function EventBudgetsClient({
   const [componentQty, setComponentQty] = useState('1');
   const [componentMode, setComponentMode] = useState<EventPreparationMode>('kitchen');
   const [components, setComponents] = useState<FormComponent[]>([]);
+  const [packEditor, setPackEditor] = useState<{ configuration: EventPackConfiguration; product: ProductOption; qty: number; preparationMode: EventPreparationMode; selections: EventPackSelection[]; localId?: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -162,6 +169,7 @@ export default function EventBudgetsClient({
     setProductSearch('');
     setSelectedProductId('');
     setComponents([]);
+    setPackEditor(null);
     setMessage(null);
     setError(null);
   }
@@ -184,12 +192,13 @@ export default function EventBudgetsClient({
     setNegotiatedAmount(String(draft.budget.negotiatedAmount));
     setCommissionMode(draft.budget.commissionMode);
     setCommissionValue(draft.budget.commissionValue == null ? '' : String(draft.budget.commissionValue));
-    setComponents(draft.budget.components.map((component, index) => ({
+    setComponents((draft.budget.configuredComponents ?? draft.budget.components).map((component, index) => ({
       localId: `${draft.id}-${component.productId}-${index}`,
       productId: component.productId,
       productName: component.productName,
       qty: String(component.qty),
       preparationMode: component.preparationMode,
+      selections: component.selections,
     })));
     setMessage(null);
     setError(null);
@@ -225,11 +234,30 @@ export default function EventBudgetsClient({
     }
     try { if (isKilometerDelivery(product)) parseDeliveryKilometers(componentQty); validateDeliveryQuantity(product.sku, qty); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Revisa la distancia.'); return; }
     if (isNewDelivery(product) && components.some(item => deliveryProductIds.has(item.productId))) { setError('El pedido ya tiene un delivery. Retíralo antes de seleccionar otro.'); return; }
+    if (product.requiresConfiguration) { configurePack(product, qty, componentMode, []); return; }
+    commitComponent(product, qty, componentMode);
+  }
+
+  function configurePack(product: ProductOption, qty: number, preparationMode: EventPreparationMode, selections: EventPackSelection[], localId?: string) {
+    if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000000) { setError('Indica una cantidad entera de paquetes.'); return; }
+    setError(null);
+    startTransition(async () => {
+      try {
+        const result = await loadEventProductConfigurationAction(product.id);
+        if (!result.ok) { setError(result.error); return; }
+        setPackEditor({ configuration: result.configuration, product, qty, preparationMode, selections, localId });
+      } catch { setError('No se pudo cargar la composición. Intenta de nuevo.'); }
+    });
+  }
+
+  function commitComponent(product: ProductOption, qty: number, preparationMode: EventPreparationMode, selections?: EventPackSelection[], localId?: string) {
     setComponents((current) => {
-      const existing = current.find((component) => component.productId === product.id);
+      if (localId) return current.map(component => component.localId === localId ? { ...component, selections } : component);
+      const recipe = (value?: EventPackSelection[]) => JSON.stringify(value?.map(part => [part.productId, part.qty]).sort((a, b) => a[0] - b[0]) ?? []);
+      const existing = current.find((component) => component.productId === product.id && component.preparationMode === preparationMode && recipe(component.selections) === recipe(selections));
       if (existing) {
-        return current.map((component) => component.productId === product.id
-          ? { ...component, qty: String(Number(component.qty || 0) + qty), preparationMode: componentMode }
+        return current.map((component) => component.localId === existing.localId
+          ? { ...component, qty: String(Number(component.qty || 0) + qty) }
           : component);
       }
       return [...current, {
@@ -237,12 +265,14 @@ export default function EventBudgetsClient({
         productId: product.id,
         productName: product.name,
         qty: String(qty),
-        preparationMode: componentMode,
+        preparationMode,
+        selections,
       }];
     });
     setSelectedProductId('');
     setComponentQty('1');
     setError(null);
+    setPackEditor(null);
   }
 
   function save(status: 'draft' | 'quoted') {
@@ -271,6 +301,7 @@ export default function EventBudgetsClient({
             productId: component.productId,
             qty: Number(String(component.qty).replace(',', '.')),
             preparationMode: component.preparationMode,
+            selections: component.selections,
           })),
         });
         setEditingDraftId(result.id);
@@ -321,6 +352,8 @@ export default function EventBudgetsClient({
 
   return (
     <main className="min-h-screen bg-[#09090C] px-4 py-5 text-[#F5F5F7] sm:px-6">
+      {packEditor ? <EventPackConfigurator key={`${packEditor.product.id}-${packEditor.localId ?? 'new'}`} configuration={packEditor.configuration} count={packEditor.qty} initial={packEditor.selections}
+        onClose={() => setPackEditor(null)} onSave={parts => commitComponent(packEditor.product, packEditor.qty, packEditor.preparationMode, parts, packEditor.localId)} /> : null}
       <div className="mx-auto max-w-[1500px] space-y-5">
         <header className="flex flex-col gap-3 rounded-2xl border border-[#24242F] bg-[#111116] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -369,9 +402,9 @@ export default function EventBudgetsClient({
                 <div><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} className={fieldClass('mb-2')} placeholder="Filtrar catálogo" /><select value={selectedProductId} onChange={(event) => setSelectedProductId(event.target.value ? Number(event.target.value) : '')} className={fieldClass()}><option value="">Seleccionar producto</option>{visibleProducts.map((product) => <option key={product.id} value={product.id}>{deliveryCatalogLabel(product.name, product.sku)}</option>)}</select></div>
                 {isKilometerDelivery(products.find(p => p.id === Number(selectedProductId))) ? <DeliveryDistanceField value={componentQty} onChange={setComponentQty} onEnter={addComponent} unitPrice={0.5} /> : <input value={componentQty} onChange={(event) => setComponentQty(event.target.value)} inputMode="decimal" className={fieldClass('self-end')} placeholder="Cantidad" />}
                 <select value={componentMode} onChange={(event) => setComponentMode(event.target.value as EventPreparationMode)} className={fieldClass('self-end')}><option value="kitchen">Preparar en cocina</option><option value="on_site">Freír en el sitio</option><option value="not_applicable">No requiere preparación</option></select>
-                <button type="button" onClick={addComponent} className="self-end rounded-xl bg-[#FFFF00] px-4 py-2.5 text-sm font-bold text-black">Agregar</button>
+                <button type="button" disabled={pending} onClick={addComponent} className="self-end rounded-xl bg-[#FFFF00] px-4 py-2.5 text-xs font-semibold text-black disabled:opacity-40">{pending ? 'Consultando…' : products.find(product => product.id === selectedProductId)?.requiresConfiguration ? 'Configurar y agregar' : 'Agregar'}</button>
               </div>
-              <div className="mt-3 space-y-2">{components.length === 0 ? <div className="rounded-lg border border-dashed border-[#343440] p-4 text-center text-sm text-[#777784]">Aún no hay componentes.</div> : components.map((component) => <div key={component.localId} className="grid gap-2 rounded-xl border border-[#292934] p-2.5 md:grid-cols-[1fr_110px_190px_auto] md:items-center"><div className="text-sm font-semibold">{component.productName}</div><input value={component.qty} onChange={(event) => setComponents((current) => current.map((item) => item.localId === component.localId ? { ...item, qty: event.target.value } : item))} className={fieldClass()} inputMode="decimal" /><select value={component.preparationMode} onChange={(event) => setComponents((current) => current.map((item) => item.localId === component.localId ? { ...item, preparationMode: event.target.value as EventPreparationMode } : item))} className={fieldClass()}><option value="kitchen">Preparar en cocina</option><option value="on_site">Freír en el sitio</option><option value="not_applicable">No requiere preparación</option></select><button type="button" onClick={() => setComponents((current) => current.filter((item) => item.localId !== component.localId))} className="rounded-lg border border-red-500/30 px-3 py-2 text-xs text-red-300">Quitar</button></div>)}</div>
+              <div className="mt-3 space-y-2">{components.length === 0 ? <div className="rounded-lg border border-dashed border-[#343440] p-4 text-center text-sm text-[#777784]">Aún no hay componentes.</div> : components.map((component) => <div key={component.localId} className="grid gap-2 rounded-xl border border-[#292934] p-2.5 md:grid-cols-[1fr_110px_190px_auto] md:items-center"><div className="min-w-0 text-xs"><span className="font-semibold">{component.productName}</span>{component.selections?.length ? <p className="mt-1 text-[11px] text-[#B9B9C4]">Por paquete: {component.selections.map(part => `${part.qty} ${part.productName || 'piezas'}`).join(' + ')}</p> : null}{products.find(product => product.id === component.productId)?.requiresConfiguration ? <button type="button" disabled={pending} onClick={() => { const product = products.find(product => product.id === component.productId); if (product) configurePack(product, Number(component.qty), component.preparationMode, component.selections ?? [], component.localId); }} className="mt-1 min-h-9 text-xs text-[#FFFF00] underline">{component.selections?.length ? 'Editar composición' : 'Configurar contenido pendiente'}</button> : null}</div><input value={component.qty} onChange={(event) => setComponents((current) => current.map((item) => item.localId === component.localId ? { ...item, qty: event.target.value } : item))} className={fieldClass()} inputMode="decimal" /><select value={component.preparationMode} onChange={(event) => setComponents((current) => current.map((item) => item.localId === component.localId ? { ...item, preparationMode: event.target.value as EventPreparationMode } : item))} className={fieldClass()}><option value="kitchen">Preparar en cocina</option><option value="on_site">Freír en el sitio</option><option value="not_applicable">No requiere preparación</option></select><button type="button" onClick={() => setComponents((current) => current.filter((item) => item.localId !== component.localId))} className="rounded-lg border border-red-500/30 px-3 py-2 text-xs text-red-300">Quitar</button></div>)}</div>
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">

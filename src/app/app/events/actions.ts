@@ -11,6 +11,7 @@ import {
   type EventPreparationMode,
 } from '@/lib/events/event-budget';
 import { searchClientsAction } from '../master/dashboard/actions';
+import { expandEventPack, mergeEventPhysicalComponents, resolveEventPackSelections, type EventPackConfiguration, type EventPackSelection } from '@/lib/events/event-pack-configuration';
 
 export async function searchEventClientsAction(input: {
   query: string;
@@ -41,6 +42,7 @@ export type SaveEventBudgetInput = {
     productId: number;
     qty: number;
     preparationMode: EventPreparationMode;
+    selections?: EventPackSelection[];
   }>;
 };
 
@@ -54,7 +56,35 @@ type CatalogProductRow = {
   base_price_usd: number | string | null;
   internal_rider_pay_usd: number | string | null;
   extra_fields: Record<string, unknown> | null;
+  inventory_policy: string | null;
+  detail_units_limit: number | null;
 };
+
+async function eventProductConfiguration(ctx: Awaited<ReturnType<typeof requireAuthContext>>, productId: number): Promise<EventPackConfiguration> {
+  if (!Number.isSafeInteger(productId) || productId <= 0) throw new Error('Producto inválido.');
+  const [parent, links] = await Promise.all([
+    ctx.supabase.from('products').select('id,name,is_active,inventory_policy,detail_units_limit,extra_fields').eq('id', productId).single(),
+    ctx.supabase.from('product_components').select('component_product_id,component_mode,quantity,is_required,counts_toward_detail_limit,sort_order').eq('parent_product_id', productId).order('sort_order'),
+  ]);
+  if (parent.error || links.error) throw new Error('No se pudo consultar la configuración del producto.');
+  if (!parent.data.is_active || parent.data.inventory_policy !== 'components' || object(parent.data.extra_fields).catalog_access_scope === 'admin_internal') throw new Error('El producto no está disponible para configurar.');
+  const ids = (links.data ?? []).map(link => Number(link.component_product_id));
+  if (!ids.length || ids.length > 50 || new Set(ids).size !== ids.length) throw new Error('Este producto necesita revisión de su configuración.');
+  const children = await ctx.supabase.from('products').select('id,name,is_active,inventory_policy,extra_fields').in('id', ids);
+  if (children.error) throw new Error('No se pudo consultar el contenido del paquete.');
+  const options = (links.data ?? []).map(link => {
+    const child = children.data?.find(product => Number(product.id) === Number(link.component_product_id));
+    if (!child || !child.is_active || child.inventory_policy === 'components' || object(child.extra_fields).catalog_access_scope === 'admin_internal') throw new Error('Este producto contiene otro combo configurable. Agrega sus piezas por separado al evento.');
+    return { productId: Number(child.id), name: String(child.name), quantity: Number(link.quantity), mode: link.component_mode as 'fixed' | 'selectable', required: Boolean(link.is_required), countsAsPiece: Boolean(link.counts_toward_detail_limit) };
+  });
+  return { productId, name: String(parent.data.name), pieces: Number(parent.data.detail_units_limit || 0), options };
+}
+
+export async function loadEventProductConfigurationAction(productId: number) {
+  const ctx = await requireAuthContext(); requireAdmin(ctx.roles);
+  try { return { ok: true as const, configuration: await eventProductConfiguration(ctx, productId) }; }
+  catch (cause) { return { ok: false as const, error: cause instanceof Error ? cause.message : 'No se pudo cargar la configuración.' }; }
+}
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -145,19 +175,12 @@ async function validateEventBudgetInput(input: SaveEventBudgetInput) {
       productId: Math.trunc(finite(component.productId)),
       qty: finite(component.qty),
       preparationMode: componentMode(component.preparationMode),
+      ...(component.selections ? { selections: component.selections } : {}),
     }))
     .filter((component) => component.productId > 0 && component.qty > 0);
-  const requestedComponents = Array.from(
-    rawComponents.reduce((componentsByProduct, component) => {
-      const existing = componentsByProduct.get(component.productId);
-      componentsByProduct.set(component.productId, existing
-        ? { ...component, qty: existing.qty + component.qty }
-        : component);
-      return componentsByProduct;
-    }, new Map<number, (typeof rawComponents)[number]>()).values()
-  );
+  const requestedComponents = rawComponents;
 
-  if (requestedComponents.length === 0) {
+  if (requestedComponents.length === 0 || requestedComponents.length > 50) {
     throw new Error('Agrega al menos un producto o servicio al evento.');
   }
 
@@ -165,7 +188,7 @@ async function validateEventBudgetInput(input: SaveEventBudgetInput) {
   const [productsResult, advisorsResult, rateResult, clientResult] = await Promise.all([
     ctx.supabase
       .from('products')
-      .select('id, sku, name, is_active, source_price_currency, source_price_amount, base_price_usd, internal_rider_pay_usd, extra_fields')
+      .select('id, sku, name, is_active, source_price_currency, source_price_amount, base_price_usd, internal_rider_pay_usd, extra_fields, inventory_policy, detail_units_limit')
       .in('id', productIds),
     ctx.supabase.rpc('get_advisor_profiles'),
     ctx.supabase
@@ -197,7 +220,7 @@ async function validateEventBudgetInput(input: SaveEventBudgetInput) {
   const productById = new Map(
     ((productsResult.data ?? []) as CatalogProductRow[]).map((product) => [Number(product.id), product] as const)
   );
-  const components: EventBudgetComponent[] = requestedComponents.map((component) => {
+  const configuredComponents: EventBudgetComponent[] = requestedComponents.map((component) => {
     const product = productById.get(component.productId);
     if (!product || product.is_active === false || isInternalProduct(product)) {
       throw new Error(`El producto #${component.productId} ya no está disponible para presupuestos.`);
@@ -207,8 +230,20 @@ async function validateEventBudgetInput(input: SaveEventBudgetInput) {
       productName: clean(product.name) || `Producto #${component.productId}`,
       qty: component.qty,
       preparationMode: component.preparationMode,
+      ...(component.selections ? { selections: component.selections } : {}),
     };
   });
+  const packIds = [...new Set(configuredComponents.filter(component => productById.get(component.productId)?.inventory_policy === 'components').map(component => component.productId))];
+  const configurations = new Map(await Promise.all(packIds.map(async id => [id, await eventProductConfiguration(ctx, id)] as const)));
+  const components = mergeEventPhysicalComponents(configuredComponents.flatMap(component => {
+    const configuration = configurations.get(component.productId);
+    if (!configuration) {
+      if (component.selections?.length) throw new Error('Este producto no admite una composición personalizada.');
+      return [component];
+    }
+    component.selections = resolveEventPackSelections(component.selections ?? [], configuration);
+    return expandEventPack(component, configuration);
+  }));
 
   const activeRate = finite(rateResult.data?.rate_bs_per_usd);
   if (activeRate <= 0) throw new Error('No hay una tasa activa para guardar el presupuesto.');
@@ -236,6 +271,7 @@ async function validateEventBudgetInput(input: SaveEventBudgetInput) {
       commissionMode: mode,
       commissionValue,
       components,
+      configuredComponents: packIds.length ? configuredComponents : undefined,
       products: productById,
       advisorName: clean(advisor.full_name) || 'Asesor',
       client: clientResult.data as { id: number | string; full_name: string | null; phone: string | null; client_type: string | null } | null,
@@ -251,7 +287,7 @@ function buildQuoteText(input: Awaited<ReturnType<typeof validateEventBudgetInpu
     `*${input.title}*`,
     `Fecha: ${input.eventDate} · ${input.eventTime}`,
     '',
-    ...input.components.map((component) => `- ${component.qty} ${component.productName}`),
+    ...(input.configuredComponents ?? input.components).map((component) => `- ${component.qty} ${component.productName}${component.selections ? ` (${component.selections.map(part => `${part.qty} ${part.productName}`).join(' + ')} por paquete)` : ''}`),
     '',
     `*Total: ${price}*`,
   ].join('\n');
@@ -279,6 +315,10 @@ function eventPayload(input: Awaited<ReturnType<typeof validateEventBudgetInput>
         qty: component.qty,
         preparation_mode: component.preparationMode,
       })),
+      ...(input.configuredComponents ? { configured_components: input.configuredComponents.map(component => ({
+        product_id: component.productId, product_name: component.productName, qty: component.qty, preparation_mode: component.preparationMode,
+        ...(component.selections ? { selections: component.selections.map(part => ({ product_id: part.productId, product_name: part.productName, qty: part.qty })) } : {}),
+      })) } : {}),
     },
   };
 }
