@@ -7,6 +7,7 @@ import { menuDocument } from './menu-fixtures.ts';
 import { decodeOrderMenuGraph, defaultMenuOrderSelection, quoteMenuOrder, menuQuoteDetailLines, type MenuOrderQuote } from '../../src/lib/brands/order-menu.ts';
 import { readMenuStockSnapshot } from '../../src/lib/brands/inventory-menu.ts';
 import { approvedMenu, approvedUntrackedRecipe } from '../../scripts/data/muerdeme-menu-20261202.ts';
+import { verifyTastingCampaign } from './tasting-postgres-checks.ts';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 const migration = 'supabase/migrations/20261102143805_counter_muerdeme_configured_sales_v1.sql';
@@ -187,7 +188,7 @@ test('Counter configurable orders use the existing menu, atomic creation and sha
       assert.deepEqual(await db.query('select * from public.order_payments'), beforePayments);
       assert.deepEqual(await db.query('select * from public.advisor_commission_closures'), beforeClosures);
     });
-    await t.test('approved launch menu: every presentation and extras save at the quoted USD price, without consuming Muérdeme stock', async () => {
+    await t.test('approved launch menu: every presentation and extras save at the quoted USD price, without consuming Muérdeme stock', async t => {
       await auth();
       const refs = new Map<string, string>();
       const entries: Array<{ entryId: string; document: typeof approvedMenu[number]['document'] }> = [];
@@ -228,6 +229,7 @@ test('Counter configurable orders use the existing menu, atomic creation and sha
       await db.exec('reset role');
       assert.deepEqual(await db.query('select * from public.order_payments'), beforePayments);
       assert.deepEqual(await db.query('select * from public.advisor_commission_closures'), beforeClosures);
+      await verifyTastingCampaign(db, t, entries);
     });
   } finally { await db.close(); }
 });

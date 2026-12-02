@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import ProductConfigurationDialog from './ProductConfigurationDialog';
-import { quoteMuerdemeOrderProduct } from '@/lib/brands/order-menu-actions';
+import { loadMuerdemeTastingBalances, quoteMuerdemeOrderProduct } from '@/lib/brands/order-menu-actions';
+import type { TastingBalance } from '@/lib/brands/tasting';
 import { defaultMenuOrderSelection, menuUnit, quoteMenuOrder, type MenuOrderQuote, type MenuOrderSelection,
   type MenuUnitChoice, type OrderMenuGraph } from '@/lib/brands/order-menu';
 import { burgerFriesOptions, selectBurgerFries } from '@/lib/brands/burger-fries-options';
@@ -63,6 +64,10 @@ export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onC
   const [selection, setSelection] = useState(initial);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [balances, setBalances] = useState<TastingBalance[] | null>(null);
+  const [balanceBusy, setBalanceBusy] = useState(false);
+  const [tastingAdvisor, setTastingAdvisor] = useState(initial.tastingAdvisorId ?? '');
+  const balance = balances?.find(row => row.advisorId === tastingAdvisor);
   const root = graph.entries.find(e => e.entryId === selection.entryId)!;
   const friesOptions = burgerFriesOptions(root.document);
   const friesOption = friesOptions?.find(o => o.plain.key === selection.variantKey || o.withFries.key === selection.variantKey);
@@ -77,6 +82,38 @@ export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onC
     {!graph.salesEnabled ? <p className="text-xs text-amber-200">En preparación: puedes revisar la configuración. Las ventas de Muérdeme todavía no están habilitadas.</p> : null}
     <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-[#AAB2C5]">Precio de esta configuración</span>
       <span className="font-medium text-[#FFFF00]" aria-live="polite">{quote ? money(quote.unitUsd) : 'Revisar opciones'}</span></div>
+    {root.document.kind === 'burger' && friesOption ? <div className="rounded-xl border border-[#393944] p-3 text-xs">
+      <button type="button" className={button} disabled={busy || balanceBusy} onClick={async () => {
+        setBalanceBusy(true); setError('');
+        try { const rows = await loadMuerdemeTastingBalances(); setBalances(rows);
+          if (!tastingAdvisor && rows.length === 1) setTastingAdvisor(rows[0].advisorId);
+        } catch (err) { setError(err instanceof Error ? err.message : 'No se pudieron consultar los cupos.'); }
+        finally { setBalanceBusy(false); }
+      }}>{balanceBusy ? 'Consultando…' : 'Degustaciones · ver cupos'}</button>
+      {selection.tastingAdvisorId ? <p className="mt-2 text-emerald-200">Obsequio: hamburguesa y papas incluidas. Solo se cobran los extras.</p> : null}
+      {balances?.length === 0 ? <p className="mt-2 text-[#BDBDC7]">Los cupos se utilizan en pedidos del asesor. Puedes continuar con una venta normal.</p> : null}
+      {balances && balances.length > 1 ? <label className="mt-2 grid gap-1">Asesor del pedido
+        <select className={field} value={tastingAdvisor} disabled={Boolean(selection.tastingAdvisorId) || busy} onChange={e => setTastingAdvisor(e.target.value)}>
+          <option value="">Selecciona el asesor</option>{balances.map(row => <option key={row.advisorId} value={row.advisorId}>{row.name} · {row.available} disponibles</option>)}
+        </select></label> : null}
+      {balance ? <div className="mt-2 space-y-2">
+        <p>{balance.available} disponibles · {balance.reserved} reservadas · {balance.used} entregadas de 5</p>
+        <label className="flex min-h-11 items-center gap-2">
+          <input type="checkbox" className="accent-[#FFFF00]" checked={Boolean(selection.tastingAdvisorId)}
+            disabled={busy || (!selection.tastingAdvisorId && balance.available === 0)} onChange={e => {
+              if (e.target.checked) setSelection({ ...selectBurgerFries(selection, friesOption, true), tastingAdvisorId: balance.advisorId });
+              else { const next = { ...selection }; delete next.tastingAdvisorId; setSelection(next); }
+            }} />Aplicar obsequio · incluye hamburguesa y papas
+        </label>
+        <p className="text-[#BDBDC7]">Se reserva al enviar el pedido. Cupos únicos de campaña, no mensuales.</p>
+        {balance.history.length ? <details><summary className="min-h-9 cursor-pointer content-center">Últimos usos</summary>
+          <ul className="space-y-1">{balance.history.map((row, i) => <li key={i}>#{row.orderNumber} · {row.client} · {{ reserved: 'Reservado', used: 'Entregado', released: 'Liberado' }[row.status]}</li>)}</ul>
+        </details> : null}
+      </div> : null}
+      {selection.tastingAdvisorId && !balance ? <button type="button" className={`${button} mt-2`} disabled={busy} onClick={() => {
+        const next = { ...selection }; delete next.tastingAdvisorId; setSelection(next);
+      }}>Quitar obsequio · cobrar precio normal</button> : null}
+    </div> : null}
     <label className="grid gap-1 text-[#BDBDC7]">Presentación<select className={field} value={friesOption?.plain.key ?? selection.variantKey} disabled={busy}
       onChange={e => {
         const option = friesOptions?.find(o => o.plain.key === e.target.value);
@@ -87,9 +124,9 @@ export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onC
       {root.document.kind !== 'combo' ? <>
         <UnitOptions unit={selection} graph={graph} compactFries={Boolean(friesOption)} onChange={unit => setSelection({ ...unit, slots: selection.slots })} />
         {friesOption ? <label className="flex min-h-11 items-center gap-2 text-[#DEDEE6]">
-          <input type="checkbox" className="accent-[#FFFF00]" checked={hasFries}
+          <input type="checkbox" className="accent-[#FFFF00]" checked={hasFries} disabled={Boolean(selection.tastingAdvisorId)}
             onChange={e => setSelection(selectBurgerFries(selection, friesOption, e.target.checked))} />
-          <span>Añadir papas{sideLabel ? ` · ${sideLabel}` : ''} · +{money(friesOption.supplementUsd)}</span>
+          <span>{selection.tastingAdvisorId ? 'Papas incluidas en el obsequio' : 'Añadir papas'}{sideLabel ? ` · ${sideLabel}` : ''}{selection.tastingAdvisorId ? '' : ` · +${money(friesOption.supplementUsd)}`}</span>
         </label> : null}
       </> :
         root.document.comboGroups.flatMap(group => Array.from({ length: group.quantity }, (_, position) => {

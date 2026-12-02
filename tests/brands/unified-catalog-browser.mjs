@@ -19,6 +19,7 @@ const virtual = {
     exports.searchMuerdemeOrderMenu=async()=>{window.fixtureReads.push('index');return {salesEnabled:graph.salesEnabled,page:1,hasNext:false,rows:graph.entries.filter(e=>e.document.kind!=='extra').map(e=>({entryId:e.entryId,productId:e.productId,name:e.document.name,kind:e.document.kind,fromUsd:Math.min(...e.document.variants.map(v=>v.priceUsd))}))}};
     exports.loadMuerdemeOrderMenu=async(id)=>{window.fixtureReads.push('graph:'+id);return graph};
     exports.quoteMuerdemeOrderProduct=async(selection)=>quoteMenuOrder(graph,selection);
+    exports.loadMuerdemeTastingBalances=async()=>[{advisorId:'00000000-0000-4000-8000-000000000002',name:'Asesor de prueba',limit:5,reserved:0,used:0,available:5,history:[]}];
     exports.previewMuerdemePreparation=async()=>{throw Error('Not part of this isolated fixture')};`,
   '@fixture/dynamic': `const React=require('react');module.exports=function dynamic(loader){const Lazy=React.lazy(()=>loader().then(m=>({default:m.default??m})));return function Deferred(props){return React.createElement(React.Suspense,{fallback:React.createElement('p',{},'Cargando…')},React.createElement(Lazy,props))}};`,
   '@fixture/main': `import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
@@ -105,8 +106,22 @@ try {
     await dialog.getByRole('button',{name:'Cancelar',exact:true}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     assert.equal(await page.getByRole('region',{name:'Pedido agregado'}).innerText(),cart);
+    await page.getByRole('button',{name:'Hamburguesas',exact:true}).click();
+    await page.getByRole('button',{name:/Muérdeme.*Desde/}).click();await dialog.waitFor();
+    await dialog.getByRole('button',{name:'Degustaciones · ver cupos',exact:true}).click();
+    await dialog.getByLabel('Aplicar obsequio · incluye hamburguesa y papas',{exact:true}).check();
+    assert.ok(await dialog.getByText('USD 0,00',{exact:true}).isVisible());
+    assert.ok(await dialog.getByLabel(/Papas incluidas en el obsequio/).isDisabled());
+    await dialog.getByRole('combobox',{name:'Presentación',exact:true}).selectOption('double');
+    assert.ok(await dialog.getByText('USD 0,00',{exact:true}).isVisible());
+    await dialog.getByRole('combobox',{name:/Cantidad de Extra de tocineta/}).selectOption('1');
+    assert.ok(await dialog.getByText('USD 1,00',{exact:true}).isVisible());
+    await page.screenshot({path:join(output,`tasting-${width}.png`),fullPage:true});
+    await dialog.getByRole('button',{name:'Añadir al pedido',exact:true}).click();await dialog.waitFor({state:'hidden'});
+    const gifts=await page.getByRole('region',{name:'Pedido agregado'}).innerText();
+    assert.ok(gifts.includes('Degustación'));assert.ok(gifts.includes('US$ 1.00'));assert.ok(gifts.includes('US$ 7.99'));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.deepEqual(errors,[]);console.log(`PASS ${width}px: catalog, USD7.99 burger with fries+bacon, USD2 standalone fries, drink, cancel, edit, Escape, no overflow/errors`);
+    assert.deepEqual(errors,[]);console.log(`PASS ${width}px: catalog, paid burger, standalone fries, drink, cancel/edit, five tasting allowances, free simple/double+fries, paid extra, no overflow/errors`);
     await page.close();
   }
 } finally {await browser.close();server.close();}

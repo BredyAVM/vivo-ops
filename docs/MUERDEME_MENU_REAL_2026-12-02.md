@@ -32,6 +32,12 @@ Como configuración inicial, cada tipo de extra permite cero o una porción por 
 
 ## Datos y verificación
 
+### Campaña de degustación
+
+Los asesores disponen de cinco obsequios de campaña: hamburguesa simple o doble con papas, extras cobrados aparte. Se aplica desde **Degustaciones · ver cupos** dentro de la hamburguesa; no cambia los precios normales del catálogo. Reglas, permisos y ciclo de cupos en [Degustaciones de Muérdeme por asesor](MUERDEME_TASTING_CAMPAIGN_2026-12-02.md).
+
+### Carga inicial
+
 - Ocho entradas: cinco hamburguesas, dos extras y unas papas; 23 variantes físicas explícitamente sin inventario.
 - Seis adaptadores internos: papas `229`, Muérdeme `230`, Cheeseburger `231`, Oklahoma `232`, Big Tasty `233`, Pork Style `234`. Conservan `is_active=false` para impedir venderlos sin configurar y con precio genérico cero; el control de ventas de la marca habilita su venta por el configurador. No activarlos individualmente. Los extras son referencias internas del configurador, no partidas de venta sueltas.
 - Carga mediante `admin_muerdeme_menu_save_v2` y `admin_muerdeme_inventory_recipe_save_v1`, con el administrador autorizado y nota de auditoría. Primero se ejecutó una transacción revertida; después se confirmó la carga real.

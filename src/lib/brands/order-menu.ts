@@ -9,6 +9,7 @@ export type MenuUnitChoice = MenuReference & {
 };
 export type MenuOrderSelection = MenuUnitChoice & {
   slots: (MenuUnitChoice & { groupKey: string; position: number })[];
+  tastingAdvisorId?: string;
 };
 export type MenuOrderQuote = {
   version: 1; brand: 'muerdeme'; productId: number; title: string; unitUsd: number;
@@ -39,7 +40,9 @@ function parseUnit(value: unknown, additional: string[] = []): MenuUnitChoice & 
   return row as MenuUnitChoice & Record<string, unknown>;
 }
 export function parseMenuOrderSelection(value: unknown): MenuOrderSelection {
-  const row = parseUnit(value, ['slots']);
+  const tasting = Boolean(value && typeof value === 'object' && Object.hasOwn(value, 'tastingAdvisorId'));
+  const row = parseUnit(value, ['slots', ...(tasting ? ['tastingAdvisorId'] : [])]);
+  if (tasting) check(isMenuId(row.tastingAdvisorId), 'Selecciona el asesor de la degustación.');
   check(isMenuId(row.entryId), 'Las bebidas VIVO vendidas aparte se añaden desde el catálogo habitual.');
   check(Array.isArray(row.slots) && row.slots.length <= 100, 'Revisa los componentes del combo.');
   for (const slot of row.slots) {
@@ -160,7 +163,14 @@ export function quoteMenuOrder(graph: OrderMenuGraph, raw: unknown): MenuOrderQu
     total += configureUnit(selection, '');
   }
   check(Number.isSafeInteger(total) && total >= 0 && total < 1e11, 'El importe del producto supera el límite permitido.');
-  return { version: 1, brand: 'muerdeme', productId: root.productId!, title: `Muérdeme · ${label(root, rootVariant)}`,
+  if (selection.tastingAdvisorId) {
+    check(root.document.kind === 'burger' && [1, 2].includes(rootVariant.burger?.pattyCount ?? 0)
+      && rootVariant.burger?.includedFries && selection.friesUpgrade === null,
+    'La degustación incluye una hamburguesa simple o doble con sus papas, sin ampliaciones.');
+    total -= cents(rootVariant.priceUsd);
+    details.unshift('Obsequio de campaña: hamburguesa y papas. Extras se cobran aparte.');
+  }
+  return { version: 1, brand: 'muerdeme', productId: root.productId!, title: `${selection.tastingAdvisorId ? 'Degustación · ' : ''}Muérdeme · ${label(root, rootVariant)}`,
     unitUsd: total / 100, selection, revisions, detailLines: details };
 }
 export function menuQuoteDetailLines(quote: MenuOrderQuote) {

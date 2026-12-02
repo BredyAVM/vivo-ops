@@ -147,6 +147,7 @@ Los seis grupos anteriores son áreas funcionales. La secuencia de entrega detal
 | 14A | [Catálogo unificado por familias en todos los canales](MUERDEME_UNIFIED_CATALOG_2026-12-02.md) | Implementado; misma presentación de configuración, sin habilitar ventas |
 | 15 | [Indicadores por marca y total del negocio](MUERDEME_BLOCK_15_ANALYTICS_2026-12-02.md) | Implementado; consulta bajo demanda, sin habilitar ventas |
 | 16 | [Aceptación y apertura controlada](MUERDEME_BLOCK_16_OPENING_2026-12-02.md) | Completado; ventas habilitadas el 02/12/2026 |
+| Campaña | [Cinco degustaciones por asesor](MUERDEME_TASTING_CAMPAIGN_2026-12-02.md) | Simple o doble con papas; extras pagados; cupos únicos y separados de premios |
 
 ## Comprobaciones de aceptación
 
