@@ -35,7 +35,9 @@ import {
 } from './useCounterProductAvailability';
 import { getCounterUiErrorMessage } from './ui-errors';
 
-const MuerdemeOrderPicker = dynamic(() => import('@/components/orders/MuerdemeOrderPicker'));
+const OrderProductCatalog = dynamic(() => import('@/components/orders/OrderProductCatalog'));
+import ProductConfigurationDialog from '@/components/orders/ProductConfigurationDialog';
+import { productCatalogFamily } from '@/lib/orders/catalog-families';
 
 type CounterQuickSaleCartItem = {
   id: string;
@@ -313,14 +315,13 @@ export function CounterQuickSalePanel({
     const sellableProducts = currentDeliveryCatalog(products).filter(
       (product) => !isCounterProductSuspended(availabilityByProductId.get(product.id)),
     );
-    if (!term) return sellableProducts.slice(0, 80);
+    if (!term) return sellableProducts;
     return sellableProducts
       .filter((product) =>
         [product.name, product.sku, product.type]
           .filter(Boolean)
           .some((value) => String(value).toLocaleLowerCase('es-VE').includes(term))
-      )
-      .slice(0, 80);
+      );
   }, [availabilityByProductId, availabilityLoading, productSearch, products]);
   const suspendedProductCount = useMemo(
     () => products.filter(
@@ -1120,66 +1121,23 @@ export function CounterQuickSalePanel({
             <h3 className="text-sm font-semibold">Pedido</h3>
             <span className="text-sm font-semibold text-[#F5F5F7]">{cartItems.length} item(s)</span>
           </div>
-          <div className="grid gap-2 md:grid-cols-[1fr_110px]">
-            <input
-              value={productSearch}
-              onChange={(event) => setProductSearch(event.target.value)}
-              disabled={!availabilityTargetAt}
-              placeholder={availabilityTargetAt ? 'Buscar producto' : 'Primero define fecha y hora'}
-              className="rounded-[8px] border border-[#303044] bg-[#111118] px-3 py-2 text-sm text-[#F5F5F7] outline-none placeholder:text-[#666878] focus:border-[#FEEF00]/70 disabled:cursor-not-allowed disabled:opacity-55"
-            />
+          <OrderProductCatalog onAdd={addMuerdemeProduct} edit={muerdemeEdit} onEditDone={() => setMuerdemeEdit(null)} disabled={isWorking || !availabilityTargetAt}
+            query={productSearch} onQueryChange={value => { setProductSearch(value); setSelectedProductId(''); }}
+            choices={filteredProducts.map(product => ({ id: product.id, name: deliveryCatalogLabel(product.name, product.sku),
+              family: productCatalogFamily(product), price: `${moneyUsd(product.basePriceUsd)} / ${moneyBs(product.basePriceBs)}`,
+              badge: <span className={`rounded-full border px-2 py-0.5 ${availabilityTone(availabilityByProductId.get(product.id) ?? null)}`}>{availabilityLoading ? 'Consultando…' : availabilityLabel(availabilityByProductId.get(product.id) ?? null)}</span>,
+              detail: availabilityByProductId.get(product.id)?.message ?? undefined,
+            }))}
+            onSelect={id => { const product = productsById.get(id); if (product) { setDeliveryDistance(''); setSelectedProductId(String(id)); setProductSearch(product.name); } }} />
+          {selectedProduct ? <div className="grid max-w-xs gap-1 text-xs text-[#AAB2C5]">Cantidad
             {isKilometerDelivery(selectedProduct) ? <DeliveryDistanceField value={deliveryDistance} onChange={setDeliveryDistance} onEnter={addCartItem} unitPrice={selectedProduct?.sourcePriceAmount ?? selectedProduct?.basePriceUsd ?? 0} /> : <input
               value={qty}
+              aria-label="Cantidad del producto"
               onChange={(event) => setQty(event.target.value)}
               inputMode="decimal"
               className="rounded-[8px] border border-[#303044] bg-[#111118] px-3 py-2 text-sm text-[#F5F5F7] outline-none focus:border-[#FEEF00]/70"
             />}
-          </div>
-          {productSearch.trim() ? (
-            <div className="max-h-[210px] overflow-y-auto rounded-[8px] border border-[#242433] bg-[#111118]">
-              {filteredProducts.length === 0 ? (
-                <div className="px-3 py-3 text-sm text-[#9FA0AA]">
-                  {availabilityLoading && availabilityByProductId.size === 0
-                    ? 'Consultando productos disponibles…'
-                    : 'Sin resultados disponibles.'}
-                </div>
-              ) : (
-                filteredProducts.map((product) => (
-                  <button
-                    key={product.id}
-                    type="button"
-                    onClick={() => {
-                      setDeliveryDistance('');
-                      setSelectedProductId(String(product.id));
-                      setProductSearch(product.name);
-                    }}
-                    className={[
-                      'w-full border-b border-[#242433] px-3 py-2 text-left last:border-b-0 hover:bg-[#1A1A22]',
-                      selectedProductId === String(product.id) ? 'bg-[#1A1A22]' : '',
-                    ].join(' ')}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-[#F5F5F7]">{deliveryCatalogLabel(product.name, product.sku)}</div>
-                        <div className="mt-0.5 text-xs text-[#9FA0AA]">
-                          {product.unitsPerService > 0 ? `${product.unitsPerService} und/serv` : 'Sin unidades'} -{' '}
-                          {moneyUsd(product.basePriceUsd)} / {moneyBs(product.basePriceBs)}
-                        </div>
-                      </div>
-                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${availabilityTone(availabilityByProductId.get(product.id) ?? null)}`}>
-                        {availabilityLoading ? 'Consultando…' : availabilityLabel(availabilityByProductId.get(product.id) ?? null)}
-                      </span>
-                    </div>
-                    {availabilityByProductId.get(product.id)?.message ? (
-                      <div className="mt-1.5 text-xs leading-5 text-[#C7C8D1]">
-                        {availabilityByProductId.get(product.id)?.message}
-                      </div>
-                    ) : null}
-                  </button>
-                ))
-              )}
-            </div>
-          ) : null}
+          </div> : null}
 
           {selectedProduct ? (
             <div className="rounded-[8px] border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-sm">
@@ -1211,24 +1169,9 @@ export function CounterQuickSalePanel({
             </div>
           ) : null}
           {configProduct ? (
-            <div className="space-y-3 rounded-[8px] border border-[#FEEF00]/40 bg-[#181807] p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold text-[#F5F5F7]">Armar {configProduct.name}</div>
-                  <div className="mt-1 text-xs text-[#B9B9A8]">
-                    {configProduct.detailUnitsLimit > 0
-                      ? `${configSelectedUnits}/${configProduct.detailUnitsLimit} piezas seleccionadas`
-                      : `${configSelectedUnits} piezas seleccionadas`}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeProductConfig}
-                  className="rounded-full border border-[#303044] bg-[#0B0B0D] px-3 py-1 text-xs font-semibold text-[#F5F5F7]"
-                >
-                  Cerrar
-                </button>
-              </div>
+            <ProductConfigurationDialog title={configProduct.name} onClose={closeProductConfig}>
+              <div className="space-y-3">
+              <p className="text-xs text-[#AAB2C5]">{configSelectedUnits}{configProduct.detailUnitsLimit > 0 ? ` / ${configProduct.detailUnitsLimit}` : ''} UND seleccionadas</p>
               <input
                 value={configAlias}
                 onChange={(event) => setConfigAlias(event.target.value)}
@@ -1274,16 +1217,14 @@ export function CounterQuickSalePanel({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={confirmProductConfig}
-                className="w-full rounded-[8px] border border-[#FEEF00]/70 bg-[#FEEF00] px-4 py-2 text-sm font-bold text-black transition hover:bg-[#fff45c]"
-              >
-                Guardar armado
-              </button>
-            </div>
+              <div className="sticky bottom-0 grid grid-cols-2 gap-2 border-t border-[#303044] bg-[#0C1017] py-3">
+                <button type="button" onClick={closeProductConfig} className="rounded-xl border border-[#303044] px-3 text-sm">Cancelar</button>
+                <button type="button" onClick={confirmProductConfig} className="rounded-xl bg-[#FEEF00] px-3 text-sm font-semibold text-black">Añadir al pedido</button>
+              </div>
+              </div>
+            </ProductConfigurationDialog>
           ) : null}
-          <div className="grid gap-2 md:grid-cols-[1fr_130px]">
+          {selectedProduct ? <div className="grid gap-2 md:grid-cols-[1fr_130px]">
             <input
               value={itemNotes}
               onChange={(event) => setItemNotes(event.target.value)}
@@ -1298,11 +1239,9 @@ export function CounterQuickSalePanel({
             >
               Agregar
             </button>
-          </div>
+          </div> : null}
 
-          <fieldset disabled={isWorking} className="min-w-0">
-            <MuerdemeOrderPicker onAdd={addMuerdemeProduct} edit={muerdemeEdit} onEditDone={() => setMuerdemeEdit(null)} disabled={isWorking} />
-          </fieldset>
+
           {cartItems.some(item => item.menuQuote) && muerdemeSalesEnabled === false ? <p role="status" className="text-xs text-amber-200">Muérdeme en preparación. Puedes revisar la configuración; para vender solo VIVO, retira las partidas Muérdeme.</p> : null}
           <div className="max-h-[240px] overflow-y-auto rounded-[8px] border border-[#242433]">
             {lineRows.length === 0 ? (

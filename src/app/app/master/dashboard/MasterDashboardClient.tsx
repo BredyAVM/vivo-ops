@@ -4,6 +4,8 @@ import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
 
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+const UnifiedOrderEditor = dynamic(() => import('../ops/MasterOpsOrderEditor'));
 import { copyLiveOrderWhatsApp } from '@/lib/orders/copy-live-whatsapp';
 import OrderPaymentEntry from '@/components/orders/OrderPaymentEntry';
 import { useKitchenDispatch } from '@/lib/orders/use-kitchen-dispatch';
@@ -27253,8 +27255,15 @@ deliveryAssignMode === 'external' ? (
           </div>
         </div>
       </Drawer>
+{createOrderOpen && !(orderEditorMode === 'edit' && selectedOrder?.status === 'delivered') ? (
+  <UnifiedOrderEditor mode={orderEditorMode} open orderId={orderEditorMode === 'edit' ? editingOrderId : null}
+    roles={roles} fallbackActiveRate={activeExchangeRate?.rateBsPerUsd ?? null}
+    focusDate={orderScope?.focusDate}
+    onClose={() => setCreateOrderOpen(false)}
+    onSaved={() => { setCreateOrderOpen(false); router.refresh(); }} />
+) : null}
 <Drawer
-    open={createOrderOpen}
+    open={createOrderOpen && orderEditorMode === 'edit' && selectedOrder?.status === 'delivered'}
   title={orderEditorMode === 'edit' ? `Editar orden #${editingOrderId ?? ''}` : 'Nueva orden'}
   onClose={() => setCreateOrderOpen(false)}
   widthClass="w-[900px]"

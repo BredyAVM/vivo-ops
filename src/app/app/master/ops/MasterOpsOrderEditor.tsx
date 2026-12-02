@@ -53,7 +53,9 @@ import { formatOrderCommissionTerms, type OrderCommissionMode } from "@/lib/comm
 import { clientDeliveryAddresses, suggestSavedClientDeliveryAddress } from "@/lib/orders/client-delivery-address";
 import dynamic from 'next/dynamic';
 import { hasMenuOrderDetails, menuQuoteDetailLines, readMenuOrderQuote, type MenuOrderQuote } from '@/lib/brands/order-menu';
-const MuerdemeOrderPicker = dynamic(() => import('@/components/orders/MuerdemeOrderPicker'));
+const OrderProductCatalog = dynamic(() => import('@/components/orders/OrderProductCatalog'));
+import ProductConfigurationDialog from '@/components/orders/ProductConfigurationDialog';
+import { productCatalogFamily } from '@/lib/orders/catalog-families';
 
 type Props = {
   intent?: "general" | "commercial";
@@ -528,8 +530,7 @@ export default function MasterOpsOrderEditor({
         if (!q) return true;
         const haystack = normalizeSearchValue(`${item.name} ${item.sku ?? ""}`);
         return haystack.includes(q);
-      })
-      .slice(0, 18);
+      });
   }, [data?.catalogItems, productSearch]);
 
   const selectedProduct = selectedProductId ? catalogById.get(Number(selectedProductId)) ?? null : null;
@@ -816,16 +817,7 @@ export default function MasterOpsOrderEditor({
 
   function updateProductSearch(value: string) {
     setProductSearch(value);
-    const query = normalizeSearchValue(value);
-    if (!query) {
-      setSelectedProductId("");
-      return;
-    }
-    const firstMatch =
-      currentDeliveryCatalog(data?.catalogItems ?? [])
-        .filter((item) => item.isActive && item.discretionaryAllowed !== false)
-        .find((item) => normalizeSearchValue(`${item.name} ${item.sku ?? ""}`).includes(query)) ?? null;
-    setSelectedProductId(firstMatch?.id ?? "");
+    setSelectedProductId("");
   }
 
   function openConfig(product: MasterOpsEditCatalogItem, editingItem?: MasterOpsEditOrderItem | null, pendingCrmItem?: MasterOpsEditOrderItem) {
@@ -1886,52 +1878,13 @@ export default function MasterOpsOrderEditor({
                       </div>
                     }
                   >
-                    <MuerdemeOrderPicker onAdd={addMuerdemeProduct} edit={muerdemeEdit} onEditDone={() => setMuerdemeEdit(null)} disabled={saving} />
-                    <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_84px_92px]">
-                      <div className="relative">
-                        <input
-                          className={fieldClass()}
-                          value={productSearch}
-                          onChange={(event) => updateProductSearch(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key !== "Enter") return;
-                            const product = filteredProducts[0];
-                            if (!product) return;
-                            event.preventDefault();
-                            selectProduct(product);
-                          }}
-                          placeholder="Buscar producto"
-                        />
-                        {productSearch.trim() ? (
-                          <div className="absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-xl border border-[#242433] bg-[#0B0B0D] shadow-2xl">
-                            {filteredProducts.length > 0 ? (
-                              filteredProducts.map((product) => {
-                                const isSelected = selectedProductId === product.id;
-                                return (
-                                  <button
-                                    key={product.id}
-                                    className={[
-                                      "block w-full border-b border-[#181824] px-3 py-2 text-left text-sm last:border-b-0 hover:bg-[#121218]",
-                                      isSelected ? "bg-[#FEEF00]/10 text-[#FEEF00]" : "text-[#F5F5F7]",
-                                    ].join(" ")}
-                                    type="button"
-                                    onClick={() => selectProduct(product)}
-                                  >
-                                    <span className="font-semibold">{deliveryCatalogLabel(product.name, product.sku)}</span>
-                                    <span className="ml-2 text-xs text-[#8A8A96]">{product.sku || "Sin SKU"}</span>
-                                    <span className="float-right text-xs text-[#B7B7C2]">
-                                      {product.sourcePriceCurrency === "VES"
-                                        ? bs(product.sourcePriceAmount)
-                                        : money(product.sourcePriceAmount)}
-                                    </span>
-                                  </button>
-                                );
-                              })
-                            ) : (
-                              <div className="px-3 py-2 text-xs text-[#8A8A96]">Sin productos activos para esa busqueda.</div>
-                            )}
-                          </div>
-                        ) : null}
+                    <OrderProductCatalog onAdd={addMuerdemeProduct} edit={muerdemeEdit} onEditDone={() => setMuerdemeEdit(null)} disabled={saving}
+                      query={productSearch} onQueryChange={updateProductSearch}
+                      choices={filteredProducts.map(product => ({ id: product.id, name: deliveryCatalogLabel(product.name, product.sku),
+                        family: productCatalogFamily(product), price: product.sourcePriceCurrency === "VES" ? bs(product.sourcePriceAmount) : money(product.sourcePriceAmount) }))}
+                      onSelect={id => { const product = catalogById.get(id); if (product) selectProduct(product); }} />
+                    {selectedProduct ? <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_84px_92px]">
+                      <div>
                         {selectedProduct ? (
                           <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
                             Seleccionado: <span className="font-semibold">{deliveryCatalogLabel(selectedProduct.name, selectedProduct.sku)}</span>
@@ -1957,7 +1910,7 @@ export default function MasterOpsOrderEditor({
                       >
                         Agregar
                       </button>
-                    </div>
+                    </div> : null}
 
                     <div className="mt-4 space-y-2">
                       {quantitySplitNotice ? <p role="status" className="text-xs text-[#FEEF00]">{quantitySplitNotice}</p> : null}
@@ -2299,24 +2252,8 @@ export default function MasterOpsOrderEditor({
       </div>
 
       {configState ? (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 px-4">
-          <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#242433] bg-[#121218] p-4 text-[#F5F5F7] shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-base font-semibold">Configurar {configState.productName}</div>
-                <div className="mt-1 text-xs text-[#8A8A96]">
-                  Piezas {configSelectedUnits} / {configState.detailUnitsLimit || "--"}
-                </div>
-              </div>
-              <button
-                className="rounded-xl border border-[#242433] px-3 py-2 text-sm text-[#F5F5F7]"
-                type="button"
-                onClick={() => setConfigState(null)}
-              >
-                Cerrar
-              </button>
-            </div>
-
+        <ProductConfigurationDialog title={configState.productName} onClose={() => setConfigState(null)}>
+            <p className="text-xs text-[#AAB2C5]">Unidades {configSelectedUnits} / {configState.detailUnitsLimit || "--"}</p>
             <div className="mt-4 grid gap-3">
               <Field label="Para">
                 <input
@@ -2361,7 +2298,7 @@ export default function MasterOpsOrderEditor({
               </div>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="sticky bottom-0 mt-4 flex justify-end gap-2 border-t border-[#303044] bg-[#0C1017] py-3">
               <button
                 className="rounded-xl border border-[#242433] px-4 py-2 text-sm font-semibold text-[#F5F5F7]"
                 type="button"
@@ -2377,8 +2314,7 @@ export default function MasterOpsOrderEditor({
                 Guardar configuracion
               </button>
             </div>
-          </div>
-        </div>
+        </ProductConfigurationDialog>
       ) : null}
     </div>
   );

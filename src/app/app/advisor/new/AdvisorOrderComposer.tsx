@@ -8,7 +8,9 @@ import { type FormEvent, type ReactNode, useDeferredValue, useEffect, useMemo, u
 import dynamic from 'next/dynamic';
 import { hasMenuOrderDetails, menuQuoteDetailLines, readMenuOrderQuote, type MenuOrderQuote } from '@/lib/brands/order-menu';
 import { refreshMuerdemeOrderLines } from '@/lib/brands/order-menu-actions';
-const MuerdemeOrderPicker = dynamic(() => import('@/components/orders/MuerdemeOrderPicker'));
+const OrderProductCatalog = dynamic(() => import('@/components/orders/OrderProductCatalog'));
+import ProductConfigurationDialog from '@/components/orders/ProductConfigurationDialog';
+import { productCatalogFamily } from '@/lib/orders/catalog-families';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { canAdvisorModifyOrder } from '@/lib/domain/order-domain';
@@ -1350,37 +1352,13 @@ function ConfigSheet(props: {
   );
 
   return (
-    <div className="advisor-fade-in fixed inset-0 z-40 bg-[#040507]/84 backdrop-blur-sm">
-      <div className="advisor-slide-up absolute inset-x-0 bottom-0 max-h-[92dvh] rounded-t-[28px] border border-[#232632] bg-[#0C1017] shadow-[0_-24px_48px_rgba(0,0,0,0.5)]">
-        <div className="mx-auto flex max-h-[92dvh] max-w-screen-md flex-col">
-          <div className="shrink-0 px-4 pt-4">
-            <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#8B93A7]">
-                Configurar producto
-              </div>
-              <h3 className="mt-1 text-lg font-semibold text-[#F5F7FB]">{props.title}</h3>
-              <div className="mt-1 text-xs text-[#8B93A7]">
-                {props.totalLimit > 0
-                  ? `Seleccionado ${props.totalSelected} de ${props.totalLimit} piezas`
-                  : `${props.selections.length} opciones marcadas`}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={props.onClose}
-              className="inline-flex h-10 items-center rounded-[14px] border border-[#232632] px-3 text-sm text-[#F5F7FB]"
-            >
-              Cerrar
-            </button>
-            </div>
-          </div>
-
+    <ProductConfigurationDialog title={props.title} onClose={props.onClose}>
+          <p className="text-xs text-[#AAB2C5]">{props.totalLimit > 0 ? `${props.totalSelected} / ${props.totalLimit} UND` : `${props.selections.length} opciones marcadas`}</p>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
             {props.totalLimit > 0 ? (
               <div className="rounded-[18px] border border-[#232632] bg-[#0F131B] px-3.5 py-3">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[#AAB2C5]">Piezas por completar</span>
+                  <span className="text-[#AAB2C5]">Unidades por completar</span>
                   <span className={remaining === 0 ? 'font-semibold text-emerald-400' : 'font-semibold text-[#F7DA66]'}>
                     {remaining > 0 ? `${remaining} pendientes` : 'Completo'}
                   </span>
@@ -1470,7 +1448,7 @@ function ConfigSheet(props: {
             </div>
           </div>
 
-          <div className="shrink-0 border-t border-[#1A1D26] bg-[#0C1017] px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3">
+          <div className="sticky bottom-0 border-t border-[#1A1D26] bg-[#0C1017] py-3">
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1492,9 +1470,7 @@ function ConfigSheet(props: {
               </button>
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+    </ProductConfigurationDialog>
   );
 }
 
@@ -1532,7 +1508,6 @@ export default function AdvisorOrderComposer({
   const [muerdemeEdit, setMuerdemeEdit] = useState<{ key: string; quote: MenuOrderQuote } | null>(null);
   const deferredProductSearch = useDeferredValue(productSearch);
   const productSearchIsPending = productSearch.trim() !== deferredProductSearch.trim();
-  const [productActiveIndex, setProductActiveIndex] = useState<number>(-1);
   const [selectedProductId, setSelectedProductId] = useState<number | ''>('');
   const [recentProductIds, setRecentProductIds] = useState<number[]>([]);
   const [favoriteProductIds, setFavoriteProductIds] = useState<number[]>([]);
@@ -1926,7 +1901,6 @@ export default function AdvisorOrderComposer({
   ].join(' · ');
   const filteredProducts = useMemo(() => {
     const query = deferredProductSearch.trim().toLowerCase();
-    if (!query) return [];
     return currentDeliveryCatalog(products)
       .filter(
         (product) =>
@@ -1937,7 +1911,7 @@ export default function AdvisorOrderComposer({
       )
       .map((product) => ({
         product,
-        score: productSearchScore({
+        score: !query ? (favoriteProductIds.includes(product.id) ? 30 : recentProductIds.includes(product.id) ? 15 : 0) : productSearchScore({
           product,
           query,
           favoriteIds: favoriteProductIds,
@@ -1950,7 +1924,6 @@ export default function AdvisorOrderComposer({
         if (b.score !== a.score) return b.score - a.score;
         return a.product.name.localeCompare(b.product.name, 'es', { sensitivity: 'base' });
       })
-      .slice(0, 40)
       .map((row) => row.product);
   }, [deferredProductSearch, favoriteProductIds, productUsageById, products, recentProductIds]);
 
@@ -1999,21 +1972,6 @@ export default function AdvisorOrderComposer({
       window.clearTimeout(timer);
     };
   }, [availabilityTargetAt, products, supabase]);
-
-  useEffect(() => {
-    if (!deferredProductSearch.trim()) {
-      setProductActiveIndex(-1);
-      return;
-    }
-
-    if (filteredProducts.length === 0) {
-      setProductActiveIndex(-1);
-      return;
-    }
-
-    setProductActiveIndex(0);
-    setSelectedProductId(filteredProducts[0]?.id ?? '');
-  }, [deferredProductSearch, filteredProducts]);
 
   useEffect(() => {
     setRecentClients(readStoredJson<RecentClientChip[]>(STORAGE_KEYS.recentClients, []));
@@ -3169,7 +3127,6 @@ export default function AdvisorOrderComposer({
     setDeliveryDistance('');
     setSelectedProductId(product.id);
     setProductSearch(product.name);
-    setProductActiveIndex(filteredProducts.findIndex((row) => row.id === product.id));
   }
 
   function getProductComponents(productId: number) {
@@ -3557,7 +3514,6 @@ export default function AdvisorOrderComposer({
     setQty('1');
     setSelectedProductId('');
     setProductSearch('');
-    setProductActiveIndex(-1);
   }
 
   function removeDraftItem(localId: string) {
@@ -3702,7 +3658,6 @@ export default function AdvisorOrderComposer({
     setQty('1');
     setSelectedProductId('');
     setProductSearch('');
-    setProductActiveIndex(-1);
     resetConfig();
   }
 
@@ -4760,117 +4715,28 @@ export default function AdvisorOrderComposer({
         </Section>
 
         <Section title="3. Pedido" subtitle="Catálogo con disponibilidad informativa para la fecha seleccionada.">
-          <div className="relative">
-            <Field label="Producto">
-              <input
-                value={productSearch}
-                aria-busy={productSearchIsPending}
-                disabled={!availabilityTargetAt}
-                onChange={(e) => {
-                  setProductSearch(e.target.value);
-                  setProductActiveIndex(-1);
-                  if (!e.target.value.trim()) setSelectedProductId('');
-                }}
-                onKeyDown={(e) => {
-                  if (!productSearch.trim() || filteredProducts.length === 0) return;
-
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setProductActiveIndex((prev) => {
-                      const next = prev < filteredProducts.length - 1 ? prev + 1 : 0;
-                      setSelectedProductId(filteredProducts[next]?.id ?? '');
-                      return next;
-                    });
-                    return;
-                  }
-
-                  if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setProductActiveIndex((prev) => {
-                      const next = prev > 0 ? prev - 1 : filteredProducts.length - 1;
-                      setSelectedProductId(filteredProducts[next]?.id ?? '');
-                      return next;
-                    });
-                    return;
-                  }
-
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    const selected =
-                      productActiveIndex >= 0 ? filteredProducts[productActiveIndex] : filteredProducts[0];
-                    if (!selected) return;
-                    chooseProduct(selected);
-                  }
-                }}
-                className={`${inputClass()} disabled:cursor-not-allowed disabled:opacity-55`}
-                placeholder={availabilityTargetAt ? 'Escribe nombre o código' : 'Primero define fecha y hora'}
-              />
-            </Field>
-
-            {productSearch.trim() && (!selectedProduct || productSearch !== selectedProduct.name) ? (
-              <div className="absolute z-20 mt-2 max-h-[260px] w-full overflow-y-auto rounded-[18px] border border-[#232632] bg-[#0F131B]">
-                {productSearchIsPending ? (
-                  <div className="px-3 py-2 text-xs text-[#8B93A7]">Actualizando resultados...</div>
-                ) : null}
-                {filteredProducts.length === 0 && !productSearchIsPending ? (
-                  <div className="px-3 py-3 text-sm text-[#8B93A7]">Sin resultados</div>
-                ) : (
-                  filteredProducts.map((product) => (
-                    <button
-                      key={product.id}
-                      type="button"
-                      onClick={() => chooseProduct(product)}
-                      className={[
-                        'w-full border-b border-[#191926] px-3 py-3 text-left last:border-b-0',
-                        filteredProducts[productActiveIndex]?.id === product.id ? 'bg-[#121218]' : 'hover:bg-[#121218]',
-                      ].join(' ')}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-[#F5F7FB]">
-                            {renderHighlightedText(deliveryCatalogLabel(product.name, product.sku), productSearch, `product-name-${product.id}`)}
-                          </div>
-                          <div className="mt-1 text-xs text-[#8B93A7]">
-                            {renderHighlightedText(product.sku || 'Sin codigo', productSearch, `product-sku-${product.id}`)} | ${Number(product.base_price_usd ?? 0).toFixed(2)}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                          {availabilityTargetAt ? (
-                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${availabilityTone(availabilityByProductId.get(product.id) ?? null)}`}>
-                              {availabilityLoading ? 'Consultando…' : availabilityLabel(availabilityByProductId.get(product.id) ?? null)}
-                            </span>
-                          ) : null}
-                          {favoriteProductIds.includes(product.id) ? (
-                            <span className="rounded-full border border-[#564511] bg-[#2A2209] px-2 py-0.5 text-[10px] font-medium text-[#F7DA66]">
-                              Favorito
-                            </span>
-                          ) : null}
-                          {recentProductIds.includes(product.id) ? (
-                            <span className="rounded-full border border-[#2A3040] bg-[#151925] px-2 py-0.5 text-[10px] font-medium text-[#CCD3E2]">
-                              Reciente
-                            </span>
-                          ) : null}
-                          {Number(productUsageById[String(product.id)] || 0) >= 3 ? (
-                            <span className="rounded-full border border-[#1C5036] bg-[#0F2119] px-2 py-0.5 text-[10px] font-medium text-[#7CE0A9]">
-                              Muy usado
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                      {availabilityTargetAt && availabilityByProductId.get(product.id)?.message ? (
-                        <div className="mt-2 text-xs leading-5 text-[#AAB2C5]">
-                          {availabilityByProductId.get(product.id)?.message}
-                        </div>
-                      ) : null}
-                      <div className="mt-2 text-[10px] uppercase tracking-[0.18em] text-[#6F7890]">
-                        Enter para elegir
-                      </div>
-                    </button>
-                  ))
-                )}
-              </div>
-            ) : null}
-          </div>
+          <OrderProductCatalog edit={muerdemeEdit} onEditDone={() => setMuerdemeEdit(null)} disabled={saving || !availabilityTargetAt} pending={productSearchIsPending}
+            query={productSearch} onQueryChange={value => { setProductSearch(value); setSelectedProductId(''); }}
+            choices={filteredProducts.map(product => ({
+              id: product.id, name: deliveryCatalogLabel(product.name, product.sku),
+              family: productCatalogFamily({ ...product, inventoryGroup: product.inventory_group }),
+              price: product.source_price_currency === 'VES'
+                ? `Bs ${Number(product.source_price_amount ?? 0).toFixed(2)}`
+                : `US$ ${Number(product.source_price_amount ?? product.base_price_usd ?? 0).toFixed(2)}`,
+              badge: <><span className={`rounded-full border px-2 py-0.5 ${availabilityTone(availabilityByProductId.get(product.id) ?? null)}`}>{availabilityLoading ? 'Consultando…' : availabilityLabel(availabilityByProductId.get(product.id) ?? null)}</span>
+                {favoriteProductIds.includes(product.id) ? <span>★ Favorito</span> : recentProductIds.includes(product.id) ? <span>Reciente</span> : null}</>,
+              detail: availabilityByProductId.get(product.id)?.message ?? undefined,
+            }))}
+            onSelect={id => { const product = productById.get(id); if (product) chooseProduct(product); }} onAdd={quote => {
+            const item: DraftItem = {
+              localId: muerdemeEdit?.key ?? crypto.randomUUID(), product_id: quote.productId, product_type: 'product',
+              sku_snapshot: null, product_name_snapshot: quote.title, units_per_service: 0, qty: 1,
+              source_price_currency: 'USD', source_price_amount: quote.unitUsd, unit_price_usd_snapshot: quote.unitUsd,
+              line_total_usd: quote.unitUsd, editable_detail_lines: menuQuoteDetailLines(quote),
+            };
+            setDraftItems(current => muerdemeEdit ? current.map(row => row.localId === muerdemeEdit.key ? { ...item, persistedOrderItemId: row.persistedOrderItemId } : row) : [...current, item]);
+            setMuerdemeEdit(null);
+          }} />
 
           {selectedProduct && availabilityTargetAt ? (
             <div className={`rounded-[16px] border px-3.5 py-3 text-sm ${availabilityTone(availabilityByProductId.get(selectedProduct.id) ?? null)}`}>
@@ -4884,7 +4750,7 @@ export default function AdvisorOrderComposer({
             </div>
           ) : null}
 
-          <div className="grid grid-cols-[1fr_156px] gap-2">
+          {selectedProduct ? <div className="grid grid-cols-[1fr_156px] gap-2">
             <div className="rounded-[16px] border border-[#232632] bg-[#0F131B] px-3.5 py-3 text-sm text-[#F5F7FB]">
               {selectedProduct ? deliveryCatalogLabel(selectedProduct.name, selectedProduct.sku) : 'Selecciona producto'}
             </div>
@@ -4926,7 +4792,7 @@ export default function AdvisorOrderComposer({
                 +
               </button>
             </div>}
-          </div>
+          </div> : null}
 
           {selectedProduct ? (
             <div className="flex justify-end">
@@ -4945,7 +4811,7 @@ export default function AdvisorOrderComposer({
             </div>
           ) : null}
 
-          <button
+          {selectedProduct ? <button
             type="button"
             onClick={addDraftItem}
             disabled={catalogGiftLoading || crmContextLoading}
@@ -4959,7 +4825,7 @@ export default function AdvisorOrderComposer({
             ].join(' ')}
           >
             {catalogGiftLoading ? 'Comprobando jugada…' : itemJustAdded ? 'Item agregado' : 'Confirmar item'}
-          </button>
+          </button> : null}
 
           {catalogGiftChoices.length > 1 ? (
             <div className="rounded-xl border border-[#564511] p-2 text-sm" aria-label="Elegir jugada para el obsequio">
@@ -4972,16 +4838,7 @@ export default function AdvisorOrderComposer({
             </div>
           ) : null}
 
-          <MuerdemeOrderPicker edit={muerdemeEdit} onEditDone={() => setMuerdemeEdit(null)} disabled={saving} onAdd={quote => {
-            const item: DraftItem = {
-              localId: muerdemeEdit?.key ?? crypto.randomUUID(), product_id: quote.productId, product_type: 'product',
-              sku_snapshot: null, product_name_snapshot: quote.title, units_per_service: 0, qty: 1,
-              source_price_currency: 'USD', source_price_amount: quote.unitUsd, unit_price_usd_snapshot: quote.unitUsd,
-              line_total_usd: quote.unitUsd, editable_detail_lines: menuQuoteDetailLines(quote),
-            };
-            setDraftItems(current => muerdemeEdit ? current.map(row => row.localId === muerdemeEdit.key ? { ...item, persistedOrderItemId: row.persistedOrderItemId } : row) : [...current, item]);
-            setMuerdemeEdit(null);
-          }} />
+
           {draftItems.length === 0 ? (
             <div className="rounded-[18px] border border-dashed border-[#2A3040] bg-[#0F131B] px-4 py-4 text-sm text-[#AAB2C5]">
               Agrega al menos un producto para activar el pedido.

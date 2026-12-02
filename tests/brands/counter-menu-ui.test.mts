@@ -57,6 +57,7 @@ function driver() {
     children?:unknown; disabled?:boolean; placeholder?:string; value?:string;
     onClick:()=>void; onChange:(event:{target:{value:string}})=>void;
     onAdd:(quote:MenuOrderQuote,enabled:boolean)=>void; edit:{key:string;quote:MenuOrderQuote}|null;
+    onQueryChange:(value:string)=>void; onSelect:(id:number)=>void;
   } };
   const nodes = (value: unknown): Node[] => !value || typeof value !== 'object' ? [] : Array.isArray(value) ? value.flatMap(nodes) : [value as Node, ...nodes((value as Node).props?.children)];
   const text = (value: unknown): string => value == null ? '' : Array.isArray(value) ? value.map(text).join('') : typeof value === 'object' ? text((value as Node).props?.children) : String(value);
@@ -69,8 +70,8 @@ function driver() {
     find(n => n.type === 'button' && text(n).includes('Cliente de prueba')).props.onClick();
   };
   const addVivo = () => {
-    find(n => n.type === 'input' && n.props.placeholder === 'Buscar producto').props.onChange({ target: { value: 'Tequeños' } });
-    find(n => n.type === 'button' && text(n).includes('Tequeños VIVO')).props.onClick(); click('Agregar');
+    picker().props.onQueryChange('Tequeños');
+    picker().props.onSelect(1); click('Agregar');
   };
   return { calls, reads, render, nodes, text, find, picker, click, customer, addVivo };
 }

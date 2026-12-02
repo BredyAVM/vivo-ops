@@ -90,6 +90,6 @@ test('all shared entry points verify Muérdeme before creating/updating client o
   assert.ok(readFileSync(file,'utf8').includes('verifyMuerdemeOrderItems'));
  }
  for(const file of ['src/app/app/master/ops/MasterOpsOrderEditor.tsx','src/app/app/advisor/new/AdvisorOrderComposer.tsx']){
-  const source=readFileSync(file,'utf8');assert.ok(source.includes('MuerdemeOrderPicker'));assert.ok(source.includes('menuQuoteDetailLines'));
+  const source=readFileSync(file,'utf8');assert.ok(source.includes('OrderProductCatalog'));assert.ok(source.includes('menuQuoteDetailLines'));
  }
 });

@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { loadMuerdemeOrderMenu, quoteMuerdemeOrderProduct, searchMuerdemeOrderMenu } from '@/lib/brands/order-menu-actions';
+import { useState } from 'react';
+import ProductConfigurationDialog from './ProductConfigurationDialog';
+import { quoteMuerdemeOrderProduct } from '@/lib/brands/order-menu-actions';
 import { defaultMenuOrderSelection, menuUnit, quoteMenuOrder, type MenuOrderQuote, type MenuOrderSelection,
   type MenuUnitChoice, type OrderMenuGraph } from '@/lib/brands/order-menu';
-import { menuKindLabels } from '@/lib/brands/menu-model';
 import { burgerFriesOptions, selectBurgerFries } from '@/lib/brands/burger-fries-options';
 import dynamic from 'next/dynamic';
 const MuerdemePreparationPreview = dynamic(() => import('./MuerdemePreparationPreview'));
@@ -12,7 +12,6 @@ const MuerdemePreparationPreview = dynamic(() => import('./MuerdemePreparationPr
 const field = 'min-h-11 min-w-0 w-full rounded-lg border border-[#393944] bg-[#111117] px-2 text-xs text-[#DEDEE6] md:min-h-8';
 const button = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[#393944] px-3 text-xs text-[#DEDEE6] hover:border-[#FFFF00]/60 disabled:opacity-50 md:min-h-8';
 const money = (amount: number) => `USD ${amount.toFixed(2).replace('.', ',')}`;
-type SearchResult = Awaited<ReturnType<typeof searchMuerdemeOrderMenu>>;
 
 function UnitOptions({ unit, graph, onChange, compactFries = false }: { unit: MenuUnitChoice; graph: OrderMenuGraph; onChange: (next: MenuUnitChoice) => void; compactFries?: boolean }) {
   const entry = graph.entries.find(e => e.entryId === unit.entryId);
@@ -73,8 +72,10 @@ export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onC
   const sideLabel = sideEntry?.document.variants.find(v => v.key === sideRef?.variantKey)?.label;
   let quote: MenuOrderQuote | null = null, issue = '';
   try { quote = quoteMenuOrder(graph, selection); } catch (err) { issue = err instanceof Error ? err.message : 'Revisa las opciones.'; }
-  return <section aria-label={`Configurar ${root.document.name}`} className="min-w-0 space-y-3 rounded-lg border border-[#FFFF00]/40 bg-[#111117] p-3 text-xs">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium text-[#DEDEE6]">{root.document.name}</h3>
+  return <ProductConfigurationDialog title={root.document.name} onClose={onCancel} busy={busy}>
+  <section className="min-w-0 space-y-4 text-sm">
+    {!graph.salesEnabled ? <p className="text-xs text-amber-200">En preparación: puedes revisar la configuración. Las ventas de Muérdeme todavía no están habilitadas.</p> : null}
+    <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-[#AAB2C5]">Precio de esta configuración</span>
       <span className="font-medium text-[#FFFF00]" aria-live="polite">{quote ? money(quote.unitUsd) : 'Revisar opciones'}</span></div>
     <label className="grid gap-1 text-[#BDBDC7]">Presentación<select className={field} value={friesOption?.plain.key ?? selection.variantKey} disabled={busy}
       onChange={e => {
@@ -124,7 +125,7 @@ export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onC
     {issue && !root.document.archived ? <button type="button" className={button} disabled={busy} onClick={() => {
       setSelection(defaultMenuOrderSelection(root)); setError('');
     }}>Elegir de nuevo · restablece las opciones de este producto</button> : null}
-    <div className="flex flex-wrap items-center justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={onCancel}>Cancelar</button>
+    <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-[#303044] bg-[#0C1017] py-3"><button type="button" className={button} disabled={busy} onClick={onCancel}>Cancelar</button>
       <button type="button" className={`${button} border-[#FFFF00] bg-[#FFFF00] font-medium !text-black`} disabled={busy || !quote} onClick={async () => {
         if (!quote || busy) return;
         setBusy(true); setError('');
@@ -132,77 +133,5 @@ export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onC
         catch (err) { setError(err instanceof Error ? err.message : 'No se pudo comprobar el producto.'); }
         finally { setBusy(false); }
       }}>{busy ? 'Comprobando…' : 'Añadir al pedido'}</button></div>
-  </section>;
-}
-
-export default function MuerdemeOrderPicker({ onAdd, edit, onEditDone, disabled = false }: {
-  onAdd: (quote: MenuOrderQuote, salesEnabled: boolean) => void; edit?: { key: string; quote: MenuOrderQuote } | null;
-  onEditDone?: () => void; disabled?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [query, setQuery] = useState('');
-  const [kind, setKind] = useState('');
-  const [result, setResult] = useState<SearchResult | null>(null);
-  const appliedFilters = useRef({ query: '', kind: '' });
-  const [graph, setGraph] = useState<OrderMenuGraph | null>(null);
-  const [initial, setInitial] = useState<MenuOrderSelection | null>(null);
-  const [editKey, setEditKey] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const sequence = useRef(0);
-  useEffect(() => {
-    if (!edit) return;
-    let cancelled = false;
-    setBusy(true); setError(''); setExpanded(true);
-    void loadMuerdemeOrderMenu(edit.quote.selection.entryId).then(value => {
-      if (!cancelled) { setGraph(value); setInitial(edit.quote.selection); setEditKey(edit.key); }
-    }).catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : 'No se pudo abrir el producto.'); })
-      .finally(() => { if (!cancelled) setBusy(false); });
-    return () => { cancelled = true; };
-  }, [edit]);
-  const consult = async (page = 1) => {
-    const run = ++sequence.current;
-    setBusy(true); setError('');
-    const filters = page === 1 ? { query, kind } : appliedFilters.current;
-    try { const next = await searchMuerdemeOrderMenu(filters.query, filters.kind || null, page); if (run === sequence.current) {
-      setResult(next); appliedFilters.current = filters;
-    } }
-    catch (err) { if (run === sequence.current) setError(err instanceof Error ? err.message : 'No se pudo consultar.'); }
-    finally { if (run === sequence.current) setBusy(false); }
-  };
-  // Menus load only after an explicit consultation or edit, never on editor mount.
-  const open = async (entryId: string, previous?: MenuOrderQuote, key?: string) => {
-    setBusy(true); setError('');
-    try {
-      const value = await loadMuerdemeOrderMenu(entryId);
-      setGraph(value); setInitial(previous?.selection ?? defaultMenuOrderSelection(value.entries.find(e => e.entryId === entryId)!));
-      setEditKey(key ?? null); setExpanded(true);
-    } catch (err) { setError(err instanceof Error ? err.message : 'No se pudo abrir el producto.'); }
-    finally { setBusy(false); }
-  };
-  return <div className="min-w-0 space-y-2 text-xs">
-    <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={disabled || busy} aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>Muérdeme · menú</button>
-      {busy ? <span role="status" className="self-center text-[#BDBDC7]">Consultando…</span> : null}</div>
-    {expanded ? <div className="min-w-0 space-y-2 rounded-lg border border-[#393944] p-2">
-      <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_120px_auto]">
-        <label className="grid min-w-0 gap-1 text-[#BDBDC7]">Buscar Muérdeme<input className={field} maxLength={100} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
-          if (e.key === 'Enter') { e.preventDefault(); if (!busy) void consult(); }
-        }} /></label>
-        <label className="grid gap-1 text-[#BDBDC7]">Tipo<select className={field} value={kind} onChange={e => setKind(e.target.value)}>
-          <option value="">Todos</option>{(['burger','fries','combo'] as const).map(k => <option key={k} value={k}>{menuKindLabels[k]}</option>)}</select></label>
-        <button type="button" className={`${button} self-end`} disabled={busy} onClick={() => { setGraph(null); setInitial(null); void consult(); }}>Consultar menú</button>
-      </div>
-      {result && !result.salesEnabled ? <p className="text-amber-200">En preparación · puedes configurar y revisar el pedido. Las ventas de Muérdeme todavía no están habilitadas.</p> : null}
-      {result ? <div className="min-w-0 divide-y divide-[#30303D]">{result.rows.map(row => <div key={row.entryId} className="flex min-w-0 items-center justify-between gap-2 py-2">
-        <span className="min-w-0 break-words text-[#DEDEE6]">{row.name}<span className="ml-2 text-[#BDBDC7]">{row.fromUsd === null ? 'Precio pendiente' : `Desde ${money(row.fromUsd)}`}</span></span>
-        <button type="button" className={`${button} shrink-0`} disabled={busy || !row.productId} onClick={() => open(row.entryId)}>Elegir</button>
-      </div>)}{!result.rows.length ? <p className="py-2 text-[#BDBDC7]">No hay productos disponibles con estos filtros.</p> : null}</div> : null}
-      {result && (result.page > 1 || result.hasNext) ? <div className="flex gap-2"><button type="button" className={button} disabled={busy || result.page === 1} onClick={() => consult(result.page - 1)}>Anterior</button>
-        <button type="button" className={button} disabled={busy || !result.hasNext} onClick={() => consult(result.page + 1)}>Siguiente</button></div> : null}
-      {graph && initial ? <MuerdemeProductConfigurator key={`${initial.entryId}:${editKey ?? 'new'}:${graph.entries.map(e => e.revision).join(',')}`}
-        graph={graph} initial={initial} previousQuote={edit?.quote} onCancel={() => { setGraph(null); setInitial(null); setEditKey(null); onEditDone?.(); }}
-        onConfirm={quote => { onAdd(quote, graph.salesEnabled); setGraph(null); setInitial(null); setEditKey(null); onEditDone?.(); }} /> : null}
-    </div> : null}
-    {error ? <p role="alert" className="text-red-300">{error}</p> : null}
-  </div>;
+  </section></ProductConfigurationDialog>;
 }

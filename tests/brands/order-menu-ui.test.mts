@@ -13,13 +13,16 @@ const stub='data:text/javascript,export async function loadMuerdemeOrderMenu(){}
 Reflect.get(nodeModule,'registerHooks')({resolve(s,c,next){
  if(s==='next/dynamic')return{url:'data:text/javascript,export default function dynamic(){return function Deferred(){return null;}}',shortCircuit:true};
  if(s==='@/lib/brands/order-menu-actions')return{url:stub,shortCircuit:true};
+ if(s==='./ProductConfigurationDialog')return next(new URL('../../src/components/orders/ProductConfigurationDialog.tsx',import.meta.url).href,c);
+ if(s==='@/lib/orders/catalog-families')return next(new URL('../../src/lib/orders/catalog-families.ts',import.meta.url).href,c);
  if(s.startsWith('@/lib/brands/'))return next(new URL('../../src/lib/brands/'+s.split('/').at(-1)+'.ts',import.meta.url).href,c);
  return next(s,c);
 },load(url,c,next){
- if(url.endsWith('/MuerdemeOrderPicker.tsx'))return{format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(fileURLToPath(url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText};
+ if(/\/(MuerdemeOrderPicker|ProductConfigurationDialog|OrderProductCatalog)\.tsx$/.test(url))return{format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(fileURLToPath(url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX}}).outputText};
  return next(url,c);
 }});
-const {default:Picker,MuerdemeProductConfigurator:Configurator}=await import('../../src/components/orders/MuerdemeOrderPicker.tsx');
+const {MuerdemeProductConfigurator:Configurator}=await import('../../src/components/orders/MuerdemeOrderPicker.tsx');
+const {default:Picker}=await import('../../src/components/orders/OrderProductCatalog.tsx');
 const graph=orderMenuGraph();
 
 test('approved burger UI shows only simple/double plus optional 120 g fries at USD 1, initially unchecked',()=>{
@@ -32,9 +35,11 @@ test('approved burger UI shows only simple/double plus optional 120 g fries at U
  assert.match(html,/<input type="checkbox"[^>]*\/><span>Añadir papas/);
  assert.doesNotMatch(html,/<input[^>]*checked=""[^>]*\/><span>Añadir papas/);
 });
-test('menu picker starts closed without automatic data or administrative links',()=>{
- const html=renderToStaticMarkup(createElement(Picker,{onAdd:()=>{}}));assert.ok(html.includes('Muérdeme · menú'));
- assert.doesNotMatch(html,/Consultar menú|Desde USD|Administrar catálogo/);assert.match(html,/aria-expanded="false"/);
+test('unified catalog starts with one search and families, without automatic data or a brand switch',()=>{
+ const html=renderToStaticMarkup(createElement(Picker,{onAdd:()=>{},choices:[],query:'',onQueryChange:()=>{},onSelect:()=>{}}));
+ for(const label of ['Buscar productos','Hamburguesas','Fritos y packs','Papas','Bebidas','Salsas','Delivery']) assert.ok(html.includes(label));
+ assert.equal((html.match(/<input/g)||[]).length,1);
+ assert.doesNotMatch(html,/Consultar menú|Muérdeme · menú|Desde USD|Administrar catálogo/);
 });
 test('burger configuration displays included ingredients, forbidden removals and extra quantities with USD labels',()=>{
  const entry=graph.entries.find(e=>e.entryId===ids.burger)!;
