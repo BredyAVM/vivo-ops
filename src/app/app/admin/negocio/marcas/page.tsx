@@ -27,7 +27,7 @@ export default async function CommercialBrandsPage({ searchParams }: {
       <h1 className="text-lg font-semibold text-[#DEDEE6]">Marcas y Muérdeme</h1>
       {!safeAppReturnHref(query.returnTo) ? <Link href="/app/admin/negocio" prefetch={false} className="inline-flex min-h-11 items-center text-xs text-[#FFFF00]">Volver a Negocio</Link> : null}
     </header>
-    <nav aria-label="Configuración de Muérdeme"><Link href="/app/admin/negocio/marcas/muerdeme/catalogo" prefetch={false} className="inline-flex min-h-11 items-center rounded-lg border border-[#FFFF00]/40 px-3 text-xs text-[#FFFF00] md:min-h-8">Catálogo de Muérdeme →</Link></nav>
+    <nav aria-label="Configuración de Muérdeme" className="flex flex-wrap gap-2"><Link href="/app/admin/negocio/marcas/muerdeme/catalogo" prefetch={false} className="inline-flex min-h-11 items-center rounded-lg border border-[#FFFF00]/40 px-3 text-xs text-[#FFFF00] md:min-h-8">Catálogo de Muérdeme →</Link><Link href="/app/admin/analisis/marcas" prefetch={false} className="inline-flex min-h-11 items-center rounded-lg border border-[#30303D] px-3 text-xs text-[#FFFF00]">Ventas por marca →</Link></nav>
     <WorkspaceForm action={root} method="get" className={`${adminPanel} flex flex-wrap items-end gap-2 text-xs`}>
       <input type="hidden" name="consultar" value="1" />
       <label className="grid min-w-0 gap-1 text-[#BDBDC7]">Marca

@@ -145,7 +145,7 @@ Los seis grupos anteriores son áreas funcionales. La secuencia de entrega detal
 | 13 | [Excepciones, modificaciones y repetición de pedidos](MUERDEME_BLOCK_13_ORDER_CHANGES_2026-12-02.md) | Implementado; ventas cerradas, aceptación operativa final en bloque 16 |
 | 14 | [Alcance VIVO de metas y seguimiento CRM](MUERDEME_BLOCK_14_VIVO_CRM_GOALS_2026-12-02.md) | Implementado; ventas Muérdeme cerradas |
 | 14A | [Catálogo unificado por familias en todos los canales](MUERDEME_UNIFIED_CATALOG_2026-12-02.md) | Implementado; misma presentación de configuración, sin habilitar ventas |
-| 15 | Indicadores por marca y total del negocio | Pendiente |
+| 15 | [Indicadores por marca y total del negocio](MUERDEME_BLOCK_15_ANALYTICS_2026-12-02.md) | Implementado; consulta bajo demanda, sin habilitar ventas |
 | 16 | Aceptación completa y apertura controlada | Pendiente |
 
 ## Comprobaciones de aceptación

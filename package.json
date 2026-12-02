@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:brand-analytics": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/analytics.test.mts",
     "test:catalog-ui": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/unified-catalog.test.mts tests/brands/order-menu-ui.test.mts tests/brands/counter-menu-ui.test.mts",
     "test:brand-scope": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/vivo-crm-scope.test.mts tests/brands/vivo-goal-collection.test.mts tests/crm/benefit-eligibility.test.mts tests/crm/play-conditions.test.mts",
     "test:staff-payroll": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/admin/staff-payroll-workspace.test.mts tests/admin/staff-payroll-payment.test.mts tests/observability/payment-diagnostics.test.mts tests/admin/payment-confirmation-command.test.mts",
