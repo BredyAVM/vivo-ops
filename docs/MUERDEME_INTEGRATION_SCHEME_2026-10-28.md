@@ -57,7 +57,7 @@ Los retiros de ingredientes serán opciones estructuradas vinculadas a cada hamb
 
 Menú real cargado el 2 de diciembre de 2026: cinco hamburguesas simples/dobles, papas de 120 g y extras de tocineta y queso americano. Las papas son opcionales y pertenecen a cada hamburguesa: añadirlas cuesta USD 1; vendidas solas cuestan USD 2. Cada extra cuesta USD 1. La ventana conserva los cambios de cada hamburguesa al añadir o quitar sus papas. La descripción y los precios aprobados están en [Menú comercial real](MUERDEME_MENU_REAL_2026-12-02.md).
 
-Los ejemplos de pruebas anteriores no se convierten en productos reales. Este menú no define combos ni bebidas nuevas. Por decisión de Administración, Muérdeme comienza sin control ni descuento de inventario: sus presentaciones y extras se registran explícitamente como `untracked`, sin insumos ni saldos nuevos. Esto no cambia el inventario de VIVO ni el de sus bebidas. La apertura de ventas sigue pendiente.
+Los ejemplos de pruebas anteriores no se convierten en productos reales. Este menú no define combos ni bebidas nuevas. Por decisión de Administración, Muérdeme comienza sin control ni descuento de inventario: sus presentaciones y extras se registran explícitamente como `untracked`, sin insumos ni saldos nuevos. Esto no cambia el inventario de VIVO ni el de sus bebidas. Las ventas quedaron habilitadas el 2 de diciembre de 2026 tras las pruebas del bloque 16.
 
 ## Clientes y canales
 
@@ -138,15 +138,15 @@ Los seis grupos anteriores son áreas funcionales. La secuencia de entrega detal
 | 6 | Monto fijo de combos, mayor una vez por pedido | Implementado |
 | 7 | Bebidas VIVO compartidas en combos | Implementado |
 | 8 | Canales y tipos de cliente | Implementado |
-| 9 | [Venta rápida de Counter](MUERDEME_BLOCK_9_COUNTER_2026-11-02.md) | Implementado; venta aún en preparación |
+| 9 | [Venta rápida de Counter](MUERDEME_BLOCK_9_COUNTER_2026-11-02.md) | Implementado; venta habilitada en bloque 16 |
 | 10 | [Administración del catálogo durante la operación](MUERDEME_BLOCK_10_LIVE_CATALOG_2026-11-02.md) | Implementado; no activa ventas |
-| 11 | [Carga del menú comercial real](MUERDEME_MENU_REAL_2026-12-02.md) | Cargado; ventas cerradas |
+| 11 | [Carga del menú comercial real](MUERDEME_MENU_REAL_2026-12-02.md) | Cargado; ventas habilitadas |
 | 12 | Preparación física y alcance de inventario | Composiciones reales cargadas; sin inventario por decisión de Administración. Control de insumos diferido |
-| 13 | [Excepciones, modificaciones y repetición de pedidos](MUERDEME_BLOCK_13_ORDER_CHANGES_2026-12-02.md) | Implementado; ventas cerradas, aceptación operativa final en bloque 16 |
-| 14 | [Alcance VIVO de metas y seguimiento CRM](MUERDEME_BLOCK_14_VIVO_CRM_GOALS_2026-12-02.md) | Implementado; ventas Muérdeme cerradas |
+| 13 | [Excepciones, modificaciones y repetición de pedidos](MUERDEME_BLOCK_13_ORDER_CHANGES_2026-12-02.md) | Implementado; aceptación automatizada completada en bloque 16 |
+| 14 | [Alcance VIVO de metas y seguimiento CRM](MUERDEME_BLOCK_14_VIVO_CRM_GOALS_2026-12-02.md) | Implementado |
 | 14A | [Catálogo unificado por familias en todos los canales](MUERDEME_UNIFIED_CATALOG_2026-12-02.md) | Implementado; misma presentación de configuración, sin habilitar ventas |
 | 15 | [Indicadores por marca y total del negocio](MUERDEME_BLOCK_15_ANALYTICS_2026-12-02.md) | Implementado; consulta bajo demanda, sin habilitar ventas |
-| 16 | Aceptación completa y apertura controlada | Pendiente |
+| 16 | [Aceptación y apertura controlada](MUERDEME_BLOCK_16_OPENING_2026-12-02.md) | Completado; ventas habilitadas el 02/12/2026 |
 
 ## Comprobaciones de aceptación
 
@@ -154,7 +154,7 @@ Los seis grupos anteriores son áreas funcionales. La secuencia de entrega detal
 - Muérdeme por asesor: primer pedido y recurrente aplican una sola tarifa del período, aunque haya varias hamburguesas y extras.
 - Muérdeme directo: cliente nuevo y cliente existente VIVO se atienden sin duplicar fichas ni atribuir automáticamente una comisión de cartera.
 - Pedido mixto: comisión VIVO y estímulo Muérdeme separados; un total, una relación de pago y el delivery correspondiente.
-- Configuración: simple/doble, ingredientes retirados, extra con cantidad, papas grandes y dos hamburguesas diferentes producen precio y lectura de cocina correctos.
+- Configuración del menú aprobado: simple/doble, ingredientes retirados, extras, papas de 120 g y dos hamburguesas diferentes producen precio y lectura de cocina correctos. Las pruebas de combos siguientes cubren capacidades del motor; no son combos publicados en este menú inicial.
 - Combo fijo: dos doble cheeseburger admiten retiros distintos; el cargo del combo no vuelve a sumar los precios individuales ni cobra dos veces un acompañamiento incluido.
 - Combo elegible: cada hamburguesa solo permite los tipos y presentaciones autorizados; elegir una opción incluida al mismo precio conserva el precio base.
 - Extras y cantidades en combos: el extra de una sola hamburguesa se cobra y prepara una vez; dos combos con cambios distintos conservan la composición de cada uno.

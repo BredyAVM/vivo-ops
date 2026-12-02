@@ -1,6 +1,6 @@
 # Menú comercial de Muérdeme
 
-El menú aprobado quedó cargado el 2 de diciembre de 2026, sin habilitar ventas ni descontar inventario. Reutiliza el catálogo configurable y sus revisiones existentes; no agrega tablas ni columnas. El [bloque 13 de modificaciones y repetición](MUERDEME_BLOCK_13_ORDER_CHANGES_2026-12-02.md) está implementado; continúan pendientes los bloques 14 a 16.
+El menú aprobado quedó cargado el 2 de diciembre de 2026. Después de las pruebas del [bloque 16](MUERDEME_BLOCK_16_OPENING_2026-12-02.md), sus ventas quedaron habilitadas para asesor, counter, máster y administración. Muérdeme comienza sin descuento de inventario. Reutiliza el catálogo configurable y sus revisiones existentes; no agrega tablas ni columnas. Los bloques 13 a 16 están completados.
 
 ## Precios y composición
 
@@ -33,7 +33,7 @@ Como configuración inicial, cada tipo de extra permite cero o una porción por 
 ## Datos y verificación
 
 - Ocho entradas: cinco hamburguesas, dos extras y unas papas; 23 variantes físicas explícitamente sin inventario.
-- Seis adaptadores de venta inactivos: papas `229`, Muérdeme `230`, Cheeseburger `231`, Oklahoma `232`, Big Tasty `233`, Pork Style `234`. Los extras son referencias internas del configurador, no partidas de venta sueltas.
+- Seis adaptadores internos: papas `229`, Muérdeme `230`, Cheeseburger `231`, Oklahoma `232`, Big Tasty `233`, Pork Style `234`. Conservan `is_active=false` para impedir venderlos sin configurar y con precio genérico cero; el control de ventas de la marca habilita su venta por el configurador. No activarlos individualmente. Los extras son referencias internas del configurador, no partidas de venta sueltas.
 - Carga mediante `admin_muerdeme_menu_save_v2` y `admin_muerdeme_inventory_recipe_save_v1`, con el administrador autorizado y nota de auditoría. Primero se ejecutó una transacción revertida; después se confirmó la carga real.
 - Verificadas en servidor 41 cotizaciones: las 21 variantes vendibles, más las 20 variantes de hamburguesa con ambos extras. Todas las vistas previas físicas quedaron listas con cero líneas de consumo.
 - Los productos VIVO y las tablas de ítems/movimientos de inventario conservaron su contenido durante la carga. No se crearon órdenes ni certificados de consumo. `sales_enabled=false` se conservó.

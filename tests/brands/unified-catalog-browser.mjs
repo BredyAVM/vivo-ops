@@ -15,8 +15,8 @@ const { chromium } = process.env.CATALOG_BROWSER_PACKAGES
 const modules = [], ids = new Map();
 const virtual = {
   '@fixture/actions': `const {approvedMenu}=require('@data'); const {quoteMenuOrder}=require('@/lib/brands/order-menu');
-    const graph={salesEnabled:false,entries:approvedMenu.map((e,i)=>({...e,revision:1,updatedAt:'2026-12-02T12:00:00Z',productId:e.document.kind==='extra'?null:500+i}))};
-    exports.searchMuerdemeOrderMenu=async()=>{window.fixtureReads.push('index');return {salesEnabled:false,page:1,hasNext:false,rows:graph.entries.filter(e=>e.document.kind!=='extra').map(e=>({entryId:e.entryId,productId:e.productId,name:e.document.name,kind:e.document.kind,fromUsd:Math.min(...e.document.variants.map(v=>v.priceUsd))}))}};
+    const graph={salesEnabled:${process.env.MUERDEME_OPEN_FIXTURE === '1'},entries:approvedMenu.map((e,i)=>({...e,revision:1,updatedAt:'2026-12-02T12:00:00Z',productId:e.document.kind==='extra'?null:500+i}))};
+    exports.searchMuerdemeOrderMenu=async()=>{window.fixtureReads.push('index');return {salesEnabled:graph.salesEnabled,page:1,hasNext:false,rows:graph.entries.filter(e=>e.document.kind!=='extra').map(e=>({entryId:e.entryId,productId:e.productId,name:e.document.name,kind:e.document.kind,fromUsd:Math.min(...e.document.variants.map(v=>v.priceUsd))}))}};
     exports.loadMuerdemeOrderMenu=async(id)=>{window.fixtureReads.push('graph:'+id);return graph};
     exports.quoteMuerdemeOrderProduct=async(selection)=>quoteMenuOrder(graph,selection);
     exports.previewMuerdemePreparation=async()=>{throw Error('Not part of this isolated fixture')};`,

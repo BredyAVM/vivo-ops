@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:muerdeme-opening": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/opening.test.mts tests/brands/counter-menu-postgres.test.mts",
     "test:brand-analytics": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/analytics.test.mts",
     "test:catalog-ui": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/unified-catalog.test.mts tests/brands/order-menu-ui.test.mts tests/brands/counter-menu-ui.test.mts",
     "test:brand-scope": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/vivo-crm-scope.test.mts tests/brands/vivo-goal-collection.test.mts tests/crm/benefit-eligibility.test.mts tests/crm/play-conditions.test.mts",

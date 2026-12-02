@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { menuDocument } from './menu-fixtures.ts';
 import { decodeOrderMenuGraph, defaultMenuOrderSelection, quoteMenuOrder, menuQuoteDetailLines, type MenuOrderQuote } from '../../src/lib/brands/order-menu.ts';
 import { readMenuStockSnapshot } from '../../src/lib/brands/inventory-menu.ts';
+import { approvedMenu, approvedUntrackedRecipe } from '../../scripts/data/muerdeme-menu-20261202.ts';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 const migration = 'supabase/migrations/20261102143805_counter_muerdeme_configured_sales_v1.sql';
@@ -182,6 +183,48 @@ test('Counter configurable orders use the existing menu, atomic creation and sha
       await assert.rejects(() => sale([configured(comboQuote)], {}, exactKey), /idempotency_key_reused/);
       await auth(0, 'anon'); await assert.rejects(() => sale([configured(comboQuote)]), /permission denied/);
       await auth(3); await assert.rejects(() => sale([configured(comboQuote)]), /activo|inactivo/);
+      await db.exec('reset role');
+      assert.deepEqual(await db.query('select * from public.order_payments'), beforePayments);
+      assert.deepEqual(await db.query('select * from public.advisor_commission_closures'), beforeClosures);
+    });
+    await t.test('approved launch menu: every presentation and extras save at the quoted USD price, without consuming Muérdeme stock', async () => {
+      await auth();
+      const refs = new Map<string, string>();
+      const entries: Array<{ entryId: string; document: typeof approvedMenu[number]['document'] }> = [];
+      for (const seed of approvedMenu) {
+        let text = JSON.stringify(seed.document);
+        for (const [source, target] of refs) text = text.replaceAll(source, target);
+        const document = JSON.parse(text) as typeof seed.document;
+        const { entryId } = await save(document); refs.set(seed.entryId, entryId);
+        entries.push({ entryId, document });
+        for (const variant of document.variants) await one('select public.admin_muerdeme_inventory_recipe_save_v1($1,$2,1,0,$3,$4)as v',
+          [entryId, variant.key, approvedUntrackedRecipe, randomUUID()]);
+      }
+      await db.exec("reset role;update app_private.commercial_brands set sales_enabled=true where code='muerdeme'");
+      await auth(5);
+      let verified = 0;
+      for (const entry of entries.filter(e => e.document.kind !== 'extra')) {
+        for (const variant of entry.document.variants) {
+          for (const withExtras of entry.document.kind === 'burger' ? [false, true] : [false]) {
+            const quote = await getQuote(entry.entryId, s => {
+              s.variantKey = variant.key;
+              s.removed = variant.burger?.ingredients.filter(i => i.removable).map(i => i.key) ?? [];
+              s.extras = withExtras ? variant.burger!.extras.map(e => ({ entryId: e.entryId, variantKey: e.variantKey, quantity: 1 })) : [];
+            });
+            assert.equal(quote.unitUsd, Number((variant.priceUsd + (withExtras ? 2 : 0)).toFixed(2)));
+            const order = await sale([configured(quote), { productId: 3, qty: 1 }]);
+            const lines = (await db.query<{ notes: string; line_total_usd: string }>('select notes,line_total_usd from public.order_items where order_id=$1 and product_id=$2', [order.id, quote.productId])).rows;
+            assert.equal(lines.length, 1); assert.equal(Number(lines[0].line_total_usd), quote.unitUsd);
+            const stock = readMenuStockSnapshot(lines[0].notes)!;
+            assert.equal(stock.status, 'ready'); assert.deepEqual(stock.lines, []);
+            await db.exec('reset role');
+            const diagnostics = await one<{ lines: Array<{ inventory_item_id: number; quantity_units: number }> }>('select app_private.inventory_order_sale_diagnostics_v1($1)as v', [order.id]);
+            assert.deepEqual(diagnostics.lines.map(l => [l.inventory_item_id, l.quantity_units]), [[20, 1]]);
+            await auth(5); verified++;
+          }
+        }
+      }
+      assert.equal(verified, 41);
       await db.exec('reset role');
       assert.deepEqual(await db.query('select * from public.order_payments'), beforePayments);
       assert.deepEqual(await db.query('select * from public.advisor_commission_closures'), beforeClosures);
