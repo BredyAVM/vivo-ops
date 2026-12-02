@@ -372,15 +372,18 @@ async function loadOrderFinancialState(
     activeBsRate?: number | null;
   }
 ) {
-  const { data, error } = await (supabase as any).rpc('get_order_financial_state', {
-    p_order_id: input.orderId,
+  // This authorized entry point reads the complete ledger without granting
+  // direct table access to settlement data. The single-order SQL function is
+  // invoker-only and cannot be called directly from the authenticated client.
+  const { data, error } = await (supabase as any).rpc('get_orders_financial_state', {
+    p_order_ids: [input.orderId],
     p_operation_date: input.operationDate || null,
     p_active_bs_rate: input.activeBsRate && input.activeBsRate > 0 ? input.activeBsRate : null,
   });
 
   if (error) {
-    console.warn('get_order_financial_state skipped in master action', error.message);
-    return null;
+    console.warn('Order financial state unavailable in master action', error.message);
+    throw new Error('No se pudo consultar el saldo actualizado. Actualiza los pagos de la orden antes de reintentar.');
   }
 
   return (((data ?? []) as OrderFinancialState[])[0] ?? null);
@@ -1777,6 +1780,7 @@ export async function confirmPaymentReportAction(input: PaymentConfirmationInput
     }
   }
   revalidateMasterDashboardFinancialReferences();
+  return receipt;
 }
 
 export async function applyStaffPayrollPaymentAction(input: {
@@ -1852,39 +1856,27 @@ export async function applyStaffPayrollPaymentAction(input: {
     activeBsRate: activeRate,
   });
 
-  let pendingUsd = financialState ? roundMoney(financialState.pending_usd) : 0;
-
-  if (!financialState) {
-    const { data: orderMovements, error: orderMovementsError } = await supabase
-      .from('money_movements')
-      .select('direction, amount_usd_equivalent')
-      .eq('order_id', orderId)
-      .eq('status', 'confirmed');
-
-    if (orderMovementsError) throw new Error(orderMovementsError.message);
-
-    const confirmedPaidUsd = roundMoney((orderMovements ?? []).reduce((sum, row) => {
-      const signedAmount =
-        toSafeNumber((row as { amount_usd_equivalent?: unknown }).amount_usd_equivalent, 0) *
-        (((row as { direction?: string | null }).direction ?? 'inflow') === 'outflow' ? -1 : 1);
-      return sum + signedAmount;
-    }, 0));
-
-    pendingUsd = roundMoney(Math.max(0, getEffectiveOrderTotalUsd(order) - confirmedPaidUsd));
+  // Never reconstruct this balance from bank movements alone: receipts may
+  // already have been moved to a client's fund or returned as change.
+  if (!financialState || financialState.pending_usd == null ||
+    String(financialState.pending_usd).trim() === '' ||
+    !Number.isFinite(Number(financialState.pending_usd)) || Number(financialState.pending_usd) < 0) {
+    throw new Error('No se pudo consultar el saldo actualizado. Actualiza los pagos de la orden antes de reintentar.');
   }
+  const pendingUsd = roundMoney(Number(financialState.pending_usd));
 
   if (pendingUsd <= 0.005) {
-    throw new Error('Esta orden ya no tiene saldo pendiente.');
+    throw new Error('La orden ya no tiene saldo pendiente. Actualiza sus pagos.');
   }
 
   if (requestedAmountUsd != null && (!Number.isFinite(requestedAmountUsd) || requestedAmountUsd <= 0.005)) {
-    throw new Error('El monto por nomina debe ser mayor a cero.');
+    throw new Error('Indica un monto por nómina mayor a cero.');
   }
 
   const paymentUsd = roundMoney(requestedAmountUsd ?? pendingUsd);
 
   if (paymentUsd - pendingUsd > 0.005) {
-    throw new Error('El monto por nomina no puede superar el saldo pendiente de la orden.');
+    throw new Error('Indica un monto por nómina que no supere el saldo pendiente de la orden.');
   }
 
   const statePendingBs = financialState ? roundMoney(financialState.pending_bs) : 0;
@@ -1923,7 +1915,7 @@ export async function applyStaffPayrollPaymentAction(input: {
     ? ((order as any).client[0] ?? null)
     : ((order as any).client ?? null);
   const clientName = String(clientRow?.full_name || '').trim() || 'Personal';
-  const orderLabel = String((order as any).order_number || `Orden ${orderId}`);
+  const orderLabel = `Orden #${orderId}`;
   const referenceCode = `NOM-${orderId}-${Date.now().toString(36).toUpperCase()}`;
   const reportNotes = [
     'Pago interno por descuento de personal.',
@@ -1959,7 +1951,7 @@ export async function applyStaffPayrollPaymentAction(input: {
     throw new Error('No se pudo identificar el pago interno creado.');
   }
 
-  await confirmPaymentReportAction({
+  const confirmation = await confirmPaymentReportAction({
     reportId,
     orderId,
     clientId: (order as any).client_id == null ? null : Number((order as any).client_id),
@@ -1976,15 +1968,12 @@ export async function applyStaffPayrollPaymentAction(input: {
     overpaymentNotes: null,
   });
 
-  const movementGroupId = crypto.randomUUID();
-  const { error: movementGroupError } = await supabase
-    .from('money_movements')
-    .update({ movement_group_id: movementGroupId })
-    .eq('payment_report_id', reportId)
-    .eq('direction', 'inflow');
-
-  if (movementGroupError) {
-    console.warn('staff payroll payment group update skipped', movementGroupError.message);
+  // Reuse the group committed by the atomic confirmation. Authenticated users
+  // cannot rewrite confirmed movements; an attempted UPDATE silently matches
+  // no rows under RLS and would leave the payroll offset unlinked.
+  const movementGroupId = confirmation.payload.movement_group_id;
+  if (typeof movementGroupId !== 'string' || !movementGroupId) {
+    throw new Error('No se pudo comprobar el vínculo del pago de nómina. Actualiza los pagos antes de reintentar.');
   }
 
   const { error: offsetError } = await supabase
@@ -2061,7 +2050,7 @@ export async function applyClientFundPaymentAction(input: {
   amountUsd: number;
   notes?: string | null;
 }) {
-  const { user } = await requireMasterOrAdmin();
+  const { user, supabase: authenticatedSupabase } = await requireMasterOrAdmin();
   const supabase = createSupabaseServiceRoleServer();
 
   const orderId = Number(input.orderId || 0);
@@ -2091,7 +2080,9 @@ export async function applyClientFundPaymentAction(input: {
   }
 
   const previousFundUsedUsd = roundMoney((currentOrder.extra_fields as any)?.payment?.client_fund_used_usd);
-  const financialState = await loadOrderFinancialState(supabase, { orderId });
+  // The authorized read needs the user's session even though the existing
+  // fund writer below uses the service client after role validation.
+  const financialState = await loadOrderFinancialState(authenticatedSupabase, { orderId });
   let pendingUsd = financialState ? roundMoney(financialState.pending_usd) : 0;
 
   if (!financialState) {

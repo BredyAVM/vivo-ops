@@ -1,6 +1,7 @@
 'use server';
 
 import { requireAdminContext } from '@/lib/auth';
+import { paymentActionFailure, type PaymentActionResult } from '@/lib/payments/action-result';
 import { isStaffPayrollAccount, isStaffPayrollDate, type StaffPayrollAccount } from '@/lib/payments/staff-payroll';
 import { applyStaffPayrollPaymentAction } from '../dashboard/actions';
 
@@ -35,25 +36,30 @@ export async function applyOrdersWorkspaceStaffPayrollAction(input: {
   amountUsd: number;
   operationDate: string;
   notes: string | null;
-}) {
-  const { supabase } = await requireAdminContext();
-  if (!Number.isSafeInteger(input.orderId) || input.orderId <= 0 ||
-    !Number.isSafeInteger(input.moneyAccountId) || input.moneyAccountId <= 0) {
-    throw new Error('Selecciona una orden y una cuenta interna válidas.');
+}): Promise<PaymentActionResult<null>> {
+  try {
+    const { supabase } = await requireAdminContext();
+    if (!Number.isSafeInteger(input.orderId) || input.orderId <= 0 ||
+      !Number.isSafeInteger(input.moneyAccountId) || input.moneyAccountId <= 0) {
+      throw new Error('Selecciona una orden y una cuenta interna válidas.');
+    }
+    const { data: account, error: accountError } = await supabase.from('money_accounts')
+      .select('id, name, account_kind, currency_code, is_active')
+      .eq('id', input.moneyAccountId).single();
+    if (accountError) throw new Error(accountError.message);
+    if (!account || !isStaffPayrollAccount(mapAccount(account))) {
+      throw new Error('Selecciona una cuenta interna de personal activa, no una cuenta bancaria o de caja.');
+    }
+    const { data: order, error: orderError } = await supabase.from('orders')
+      .select('id, status').eq('id', input.orderId).single();
+    if (orderError) throw new Error(orderError.message);
+    if (!order || order.status === 'cancelled') throw new Error('No se puede aplicar nómina a una orden cancelada.');
+    if (!Number.isFinite(input.amountUsd) || input.amountUsd < 0.01) throw new Error('Indica un monto USD mayor a cero.');
+    if (!isStaffPayrollDate(input.operationDate)) throw new Error('Fecha de aplicación inválida.');
+    // Keep the existing payroll/report/offset/event flow and its live balance check.
+    await applyStaffPayrollPaymentAction(input);
+    return { ok: true, value: null };
+  } catch (error) {
+    return paymentActionFailure(error, 'No se pudo comprobar la aplicación de nómina. Actualiza los pagos de la orden antes de volver a intentarlo.');
   }
-  const { data: account, error: accountError } = await supabase.from('money_accounts')
-    .select('id, name, account_kind, currency_code, is_active')
-    .eq('id', input.moneyAccountId).single();
-  if (accountError) throw new Error(accountError.message);
-  if (!account || !isStaffPayrollAccount(mapAccount(account))) {
-    throw new Error('Selecciona una cuenta interna de personal activa, no una cuenta bancaria o de caja.');
-  }
-  const { data: order, error: orderError } = await supabase.from('orders')
-    .select('id, status').eq('id', input.orderId).single();
-  if (orderError) throw new Error(orderError.message);
-  if (!order || order.status === 'cancelled') throw new Error('No se puede aplicar nómina a una orden cancelada.');
-  if (!Number.isFinite(input.amountUsd) || input.amountUsd < 0.01) throw new Error('Indica un monto USD mayor a cero.');
-  if (!isStaffPayrollDate(input.operationDate)) throw new Error('Fecha de aplicación inválida.');
-  // Keep the existing payroll/report/offset/event flow and its live balance check.
-  await applyStaffPayrollPaymentAction(input);
 }

@@ -83,7 +83,11 @@ export default function StaffPayrollPaymentForm({ orderId, pendingUsd, operation
     setApplying(true);
     try {
       if (await onApply(review)) onClose();
-      else { setReview(null); setError('No se completó la operación. Revisa los pagos de la orden antes de volver a intentarlo.'); }
+      // The workspace displays the specific, safely returned action message.
+      else setReview(null);
+    } catch {
+      setReview(null);
+      setError('No se pudo comprobar la aplicación de nómina. Actualiza los pagos de la orden antes de volver a intentarlo.');
     } finally {
       requestBusyRef.current = false;
       setApplying(false);

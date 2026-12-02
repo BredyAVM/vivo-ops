@@ -4436,11 +4436,16 @@ export default function OrdersWorkspaceClient({
 
       if (action === "staff-payroll") {
         if (!canApplyStaffPayroll(roles, order)) throw new Error("Solo administrador puede aplicar nómina a una orden con saldo pendiente.");
-        result = await applyOrdersWorkspaceStaffPayrollAction({
+        const payrollResult = await applyOrdersWorkspaceStaffPayrollAction({
           orderId: order.id, moneyAccountId: Number(payload.moneyAccountId),
           amountUsd: Number(payload.payrollAmountUsd), operationDate: String(payload.movementDate ?? ""),
           notes: payload.notes?.trim() || null,
         });
+        if (!payrollResult.ok) {
+          setActionError(payrollResult.message);
+          return false;
+        }
+        result = payrollResult;
       } else if (action === "approve") {
         result = await approveOrderAction({ orderId: order.id });
       } else if (action === "reapprove") {
