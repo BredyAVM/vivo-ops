@@ -7,24 +7,35 @@ export const AWARD_LABELS = { alchemist: 'Alquimista', influential: 'Influyente'
 export type AwardRules = {
   globalMinimum: number; executorEnabled: boolean; executorReason: string; deliveryTargets: Record<string, number>;
   contactTargetPct?: number; executorReviewNote?: string;
-  executorFormula?: 'legacy-v1' | 'balanced-volume-v1'; executorEvidenceMode?: 'recorded' | 'supported';
+  executorFormula?: 'legacy-v1' | 'balanced-volume-v1' | 'launch-coverage-v1'; executorEvidenceMode?: 'recorded' | 'supported';
   executorDeliveryVolumeSharePct?: number; executorDeliveryVolumeReference?: number; executorProposalVolumeReference?: number;
+  executorLaunchCoverageTargetPct?: number; executorLaunchVolumeReference?: number; executorTimelinessDays?: number;
 };
 export function balancedExecutorRules(rules: AwardRules): AwardRules {
   return { ...rules, executorFormula: 'balanced-volume-v1', executorEvidenceMode: 'supported',
     executorDeliveryVolumeSharePct: 25, executorDeliveryVolumeReference: 10, executorProposalVolumeReference: 10 };
 }
+export function launchExecutorRules(rules: AwardRules): AwardRules {
+  return { ...rules, executorFormula: 'launch-coverage-v1', executorEvidenceMode: 'supported',
+    deliveryTargets: {}, executorLaunchCoverageTargetPct: 80, executorLaunchVolumeReference: 10, executorTimelinessDays: 7 };
+}
 export function defaultAwardRules(period: string): AwardRules {
-  return balancedExecutorRules({ globalMinimum: 80, executorEnabled: false, executorReason: period.startsWith('2026-09') ? 'Septiembre sin premio Ejecutor por fallas de registro.' : 'Pendiente de confirmar confiabilidad y referencias de entrega por campaña.', deliveryTargets: {}, contactTargetPct: 80, executorReviewNote: '' });
+  const rules = { globalMinimum: 80, executorEnabled: false, executorReason: period.startsWith('2026-09') ? 'Septiembre sin premio Ejecutor por fallas de registro.' : 'Pendiente de confirmar confiabilidad y referencias de entrega por campaña.', deliveryTargets: {}, contactTargetPct: 80, executorReviewNote: '' };
+  return period.slice(0,7) >= '2026-11' ? launchExecutorRules({ ...rules, executorEnabled: true, executorReason: '',
+    executorReviewNote: 'Cobertura 60, volumen 25 y oportunidad 15. Se acreditan propuestas directas o respaldadas por beneficio confirmado. Las fechas sin respaldo no suman oportunidad; contacto, respuesta, compra y entrega no dan puntos separados.' }) : balancedExecutorRules(rules);
 }
 export function validateAwardRules(rules: AwardRules): string | null {
   if (!Number.isFinite(rules.globalMinimum) || rules.globalMinimum < 1 || rules.globalMinimum > 100 || typeof rules.executorEnabled !== 'boolean' || typeof rules.executorReason !== 'string' || rules.executorReason.length > 500 || !rules.deliveryTargets || typeof rules.deliveryTargets !== 'object' || Array.isArray(rules.deliveryTargets)) return 'Parámetros de evaluación inválidos.';
   if (!rules.executorEnabled && rules.executorReason.trim().length < 10) return 'Justifica la exclusión de Ejecutor.';
   if (rules.contactTargetPct !== undefined && (!Number.isFinite(rules.contactTargetPct) || rules.contactTargetPct < 1 || rules.contactTargetPct > 100)) return 'La referencia de contacto debe estar entre 1% y 100%.';
   if (rules.executorReviewNote !== undefined && (typeof rules.executorReviewNote !== 'string' || rules.executorReviewNote.length > 500)) return 'La observación de Ejecutor admite hasta 500 caracteres.';
-  if (rules.executorFormula !== undefined && !['legacy-v1', 'balanced-volume-v1'].includes(rules.executorFormula)) return 'Fórmula de Ejecutor inválida.';
+  if (rules.executorFormula !== undefined && !['legacy-v1', 'balanced-volume-v1', 'launch-coverage-v1'].includes(rules.executorFormula)) return 'Fórmula de Ejecutor inválida.';
   if (rules.executorEvidenceMode !== undefined && !['recorded', 'supported'].includes(rules.executorEvidenceMode)) return 'Selecciona la base de registros de Ejecutor.';
   if (rules.executorDeliveryVolumeSharePct !== undefined && (!Number.isFinite(rules.executorDeliveryVolumeSharePct) || rules.executorDeliveryVolumeSharePct < 1 || rules.executorDeliveryVolumeSharePct > 50)) return 'El volumen de entrega admite entre 1% y 50% de sus 32 puntos.';
+  if (rules.executorLaunchCoverageTargetPct !== undefined && (!Number.isFinite(rules.executorLaunchCoverageTargetPct) || rules.executorLaunchCoverageTargetPct < 1 || rules.executorLaunchCoverageTargetPct > 100)) return 'La referencia de cobertura de lanzamiento debe estar entre 1% y 100%.';
+  if (rules.executorLaunchVolumeReference !== undefined && (!Number.isSafeInteger(rules.executorLaunchVolumeReference) || rules.executorLaunchVolumeReference < 1 || rules.executorLaunchVolumeReference > 1000)) return 'La referencia de volumen de lanzamiento debe ser un entero entre 1 y 1000.';
+  if (rules.executorTimelinessDays !== undefined && (!Number.isSafeInteger(rules.executorTimelinessDays) || rules.executorTimelinessDays < 1 || rules.executorTimelinessDays > 31)) return 'La oportunidad debe medirse entre 1 y 31 días.';
+  if (rules.executorFormula === 'launch-coverage-v1' && rules.executorEvidenceMode === 'recorded') return 'La fórmula de lanzamientos requiere registros respaldados.';
   for (const ref of [rules.executorDeliveryVolumeReference, rules.executorProposalVolumeReference]) {
     if (ref !== undefined && (!Number.isSafeInteger(ref) || ref < 1 || ref > 1000)) return 'Las referencias graduales deben ser enteros entre 1 y 1000 clientes.';
   }
@@ -61,18 +72,26 @@ export type EvaluationInput = {
     volume: { advisor_id: string; proposal_clients: number }[]; evidence?: ExecutorEvidence[];
     metrics_version?: string; balanced_counts?: (MetricRow & { play_id: number })[];
     balanced_volume?: { advisor_id: string; proposal_clients: number; delivered_clients: number }[];
+    launch_metrics_version?: string; launch_timeliness_days?: number;
+    launch_counts?: (MetricRow & { play_id: number })[];
+    launch_volume?: { advisor_id: string; proposal_clients: number }[];
   };
   executor_evidence?: ExecutorEvidence[];
 };
-export type ExecutorEvidence = { member_id: number; play_id: number; client_id: number; client_name: string; advisor_id: string; excluded: boolean; exclusion_reason?: string; pending_no_apply: boolean; contact: boolean; response: boolean; proposal: boolean; delivered: boolean; direct_contact: boolean; direct_response: boolean; direct_proposal: boolean; advisor_investment: number; company_investment: number; delivery_orders: { order_id: number; delivered_at: string; advisor_cost: number; company_cost: number }[] };
+export type ExecutorEvidence = { member_id: number; play_id: number; client_id: number; client_name: string; advisor_id: string; excluded: boolean; exclusion_reason?: string; pending_no_apply: boolean; contact: boolean; response: boolean; proposal: boolean; delivered: boolean; direct_contact: boolean; direct_response: boolean; direct_proposal: boolean; advisor_investment: number; company_investment: number; delivery_orders: { order_id: number; delivered_at: string; advisor_cost: number; company_cost: number }[];
+  launch_available_at?: string; launch_deadline_at?: string; first_direct_launch_at?: string | null; first_confirmed_reservation_at?: string | null;
+  launch_accredited?: boolean; launch_timely?: boolean; launch_timing_unknown?: boolean;
+};
 export type Indicator = { label: string; result: number | null; target: number; weight: number; points: number; unit: 'count' | 'percent' | 'usd' | 'ratio'; guidance: string; scoring?: 'gradual' };
 export type ExecutorContext = {
-  formula: 'legacy-v1' | 'balanced-volume-v1'; evidenceMode: 'recorded' | 'supported'; assigned: number; contact: number;
+  formula: 'legacy-v1' | 'balanced-volume-v1' | 'launch-coverage-v1'; evidenceMode: 'recorded' | 'supported'; assigned: number; contact: number;
   response: number; proposal: number; delivered: number; uniqueProposals: number; uniqueDelivered: number;
   expectedDeliveries: number; recordedContact: number; recordedResponse: number; recordedProposal: number;
+  directLaunches?: number; inferredLaunches?: number; timelyLaunches?: number; timingUnknown?: number; timelinessDays?: number;
 };
 export type CategoryEvaluation = { score: number; qualified: boolean; available: boolean; indicators: Indicator[]; failures: string[]; minimums: string[]; executorContext?: ExecutorContext };
 export function executorSummary(c: ExecutorContext) {
+  if (c.formula === 'launch-coverage-v1') return `Lanzamientos · cobertura 60, volumen 25 y oportunidad 15. Lista ${c.assigned}; propuestas acreditadas ${c.proposal}: ${c.directLaunches ?? 0} directas y ${c.inferredLaunches ?? 0} inferidas por beneficio confirmado. Clientes únicos ${c.uniqueProposals}. Dentro de ${c.timelinessDays ?? 7} días: ${c.timelyLaunches ?? 0}; fecha no acreditada: ${c.timingUnknown ?? 0}. Contacto, respuesta, compra y entrega no dan puntos separados. Los registros no equivalen a mensajes verificados.`;
   return `${c.formula === 'balanced-volume-v1' ? 'Reformado · efectividad y volumen' : 'Fórmula anterior'} · ${c.evidenceMode === 'supported' ? 'registros respaldados (no mensajes verificados)' : 'estados registrados, incluidos inferidos'}. Lista ${c.assigned}; contactados ${c.contact}; respuestas ${c.response}; propuestas ${c.proposal}; entregas ${c.delivered}. Clientes únicos: ${c.uniqueProposals} con propuesta${c.formula === 'balanced-volume-v1' ? ` y ${c.uniqueDelivered} con entrega` : ''}.`;
 }
 export type AdvisorEvaluation = { id: string; name: string; categories: Record<EvaluatedCategory, CategoryEvaluation>; total: number; qualified: boolean; qualifiedCategories: number };
@@ -121,12 +140,18 @@ export function evaluateAwards(input: EvaluationInput, rules: AwardRules = defau
   if (ruleError) throw new Error(ruleError);
   const plays = input.execution?.plays ?? [];
   const balanced = rules.executorFormula === 'balanced-volume-v1';
+  const launch = rules.executorFormula === 'launch-coverage-v1';
   const evidenceMode = balanced ? rules.executorEvidenceMode ?? 'supported' : 'recorded';
   const summaryReady = input.execution?.metrics_version === 'executor-summary-v3'
     && Array.isArray(input.execution.balanced_counts) && Array.isArray(input.execution.balanced_volume);
   if (balanced && rules.executorEnabled && !summaryReady) throw new Error('Falta el resumen de evidencias para la fórmula reformada. Actualiza el cálculo antes de guardar.');
+  const launchReady = input.execution?.launch_metrics_version === 'executor-launch-summary-v1'
+    && input.execution.launch_timeliness_days === (rules.executorTimelinessDays ?? 7)
+    && Array.isArray(input.execution.launch_counts) && Array.isArray(input.execution.launch_volume);
+  if (launch && rules.executorEnabled && !launchReady) throw new Error('Falta el resumen de lanzamientos o no corresponde al plazo elegido. Actualiza el cálculo antes de guardar.');
   const septemberAccepted = !input.period.startsWith('2026-09') || (rules.executorReviewNote?.trim().length ?? 0) >= 10;
-  const executorAvailable = input.rule_version === 'awards-v2' && septemberAccepted && rules.executorEnabled && plays.length > 0 && plays.every(p => Number.isFinite(rules.deliveryTargets[String(p.id)]) && rules.deliveryTargets[String(p.id)] > 0);
+  const executorAvailable = input.rule_version === 'awards-v2' && septemberAccepted && rules.executorEnabled && plays.length > 0
+    && (launch ? launchReady : plays.every(p => Number.isFinite(rules.deliveryTargets[String(p.id)]) && rules.deliveryTargets[String(p.id)] > 0));
   // Missing parameter preserves the original 90% reference in legacy cuts/resumed calculations.
   const contactTarget = rules.contactTargetPct ?? 90;
   const samples = input.seasonal_samples;
@@ -165,7 +190,7 @@ export function evaluateAwards(input: EvaluationInput, rules: AwardRules = defau
     const contact = sum('contact');
     const pct = (key: string) => assigned > 0 ? sum(key) / assigned * 100 : null;
     const perContact = (key: string) => contact > 0 ? sum(key) / contact * 100 : null;
-    const expected = executorAvailable ? counts.reduce((n, c) => n + (number(c, 'assigned') ?? 0) * rules.deliveryTargets[String(c.play_id)] / 100, 0) : 0;
+    const expected = !launch && executorAvailable ? counts.reduce((n, c) => n + (number(c, 'assigned') ?? 0) * rules.deliveryTargets[String(c.play_id)] / 100, 0) : 0;
     const volume = input.execution?.balanced_volume?.find(v => v.advisor_id === row.advisor_id);
     const proposals = number({ value: (balanced && evidenceMode === 'supported' ? volume?.proposal_clients
       : input.execution?.volume.find(v => v.advisor_id === row.advisor_id)?.proposal_clients) ?? 0 }, 'value')!;
@@ -199,6 +224,43 @@ export function evaluateAwards(input: EvaluationInput, rules: AwardRules = defau
       expectedDeliveries: expected, recordedContact: recordedCounts.reduce((n,c) => n + Number(c.contact), 0),
       recordedResponse: recordedCounts.reduce((n,c) => n + Number(c.response), 0), recordedProposal: recordedCounts.reduce((n,c) => n + Number(c.proposal), 0),
     };
+    if (launch) {
+      const rows = input.execution?.launch_counts?.filter(c => c.advisor_id === row.advisor_id) ?? [];
+      if (executorAvailable && (rows.length !== recordedCounts.length || rows.some(c => !recordedCounts.some(r => r.play_id === c.play_id && r.assigned === c.assigned)) || new Set(rows.map(c => c.play_id)).size !== rows.length)) throw new Error('Resumen de lanzamientos incompleto: faltan campañas o listas.');
+      const sumLaunch = (key: string) => rows.reduce((n,c) => {
+        const value = number(c,key);
+        if (value === null || !Number.isSafeInteger(value)) throw new Error('Resumen de lanzamientos incompleto: ' + key);
+        return n + value;
+      },0);
+      const list = sumLaunch('assigned');
+      const launched = sumLaunch('launched');
+      const direct = sumLaunch('direct_launches');
+      const inferred = sumLaunch('inferred_launches');
+      const timely = sumLaunch('timely_launches');
+      const unknown = sumLaunch('timing_unknown');
+      const volumes = input.execution?.launch_volume?.filter(v => v.advisor_id === row.advisor_id) ?? [];
+      if (list > 0 && volumes.length !== 1) throw new Error('Falta el volumen único de lanzamientos.');
+      const unique = number({ value: volumes[0]?.proposal_clients ?? 0 },'value')!;
+      if (!Number.isSafeInteger(unique) || launched > list || direct + inferred !== launched || unique > launched || timely + unknown > launched) throw new Error('Resumen de lanzamientos inconsistente.');
+      const failures: string[] = [];
+      if (list < 10) failures.push('Se requieren al menos 10 participaciones evaluables.');
+      if (!executorAvailable) failures.push(!rules.executorEnabled ? rules.executorReason : 'Faltan campañas o evidencias de lanzamiento revisadas.');
+      const evaluation = finish([
+        indicator('Cobertura de lanzamiento · lista', list > 0 ? launched/list*100 : null,
+          rules.executorLaunchCoverageTargetPct ?? 80,60,'percent',
+          'Propuestas acreditadas / lista evaluable. Se excluyen No aplica aprobados y retiros administrativos. Un contacto inicial no acredita propuesta; una entrega confirmada puede respaldarla, sin puntos adicionales por entregar.'),
+        gradualIndicator('Lanzamientos · clientes únicos',unique,rules.executorLaunchVolumeReference ?? 10,25,
+          'Cada cliente con propuesta cuenta una vez en el mes. Mensajes repetidos o varias jugadas al mismo cliente no multiplican este volumen.'),
+        indicator('Oportunidad del lanzamiento',launched > 0 ? timely/launched*100 : null,100,15,'percent',
+          `Propuestas acreditadas dentro de ${rules.executorTimelinessDays ?? 7} días desde que la jugada estuvo disponible para ese cliente, antes de vencer. Una reserva de un beneficio efectivamente entregado puede acreditar gestión previa. Una fecha sin respaldo no suma oportunidad; no demuestra que el mensaje real haya sido tardío.`),
+      ],failures,executorAvailable,['80 puntos sin redondear.','Al menos 10 participaciones evaluables.','Lanzamientos y fechas acreditados con la misma regla para todos.']);
+      evaluation.executorContext = { ...categories.executor.executorContext,
+        formula:'launch-coverage-v1',evidenceMode:'supported',assigned:list,proposal:launched,
+        uniqueProposals:unique,directLaunches:direct,inferredLaunches:inferred,
+        timelyLaunches:timely,timingUnknown:unknown,timelinessDays:rules.executorTimelinessDays ?? 7,
+      };
+      categories.executor = evaluation;
+    }
     const weights = { alchemist: 20, influential: 25, strategic: 30, executor: 25 };
     const available = EVALUATED_CATEGORIES.filter(k => categories[k].available);
     const divisor = available.reduce((sum, k) => sum + weights[k], 0);

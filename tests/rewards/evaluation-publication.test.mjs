@@ -39,6 +39,8 @@ async function complete(){
  await db.exec(read('../../supabase/migrations/20261013163559_award_monthly_publication.sql'));
  await db.exec(read('../../supabase/migrations/20261014150107_award_executor_contact_and_september_review.sql'));
  await db.exec(read('../../supabase/migrations/20261014162250_award_executor_balanced_volume.sql'));
+ await db.exec('alter table crm_play_redemptions add column reserved_at timestamptz; alter table crm_play_redemptions add column created_at timestamptz;');
+ await db.exec(read('../../supabase/migrations/20261202175028_award_executor_launch_coverage.sql'));
  return db;
 }
 const token=n=>'10000000-0000-0000-0000-'+String(n).padStart(12,'0');
@@ -47,6 +49,39 @@ const prepare=async(db,n=1,rules=defaultAwardRules('2026-09'),month='2026-09-01'
 const row=async(db,id)=>(await db.query('select * from award_month_reports where id=$1',[id])).rows[0];
 const calculate=async(db,id)=>{const r=await row(db,id);const results=evaluateAwards(r.input_snapshot,r.rules_snapshot);await db.query('select admin_award_calculate_v2($1,$2::jsonb,$3)',[id,JSON.stringify(results),admin]);return results;};
 const publish=(db,id,expected=null,reason='Monthly review approved after checking rules and evidence.')=>db.query('select admin_award_publish_v2($1,$2,$3)',[id,expected,reason]);
+
+test('launch capture credits proposals, confirmed reservation dates, unique clients and cutoff exclusions with unchanged admin boundaries',async()=>{
+ const db=await complete();try{
+  await db.exec(`update crm_play_redemptions set reserved_at='2026-09-16T12:00:00-04:00',created_at='2026-09-16T12:00:00-04:00' where play_member_id=101;
+   update crm_play_redemptions set reserved_at='2026-09-12T12:00:00-04:00' where play_member_id=104;
+   insert into crm_play_member_events values(3,102,'launched','Proposal','2026-09-12T12:00:00-04:00'),
+    (4,103,'launched','Excluded proposal','2026-09-12T12:00:00-04:00'),
+    (5,104,'launched','Late proposal','2026-09-22T12:00:00-04:00'),
+    (6,105,'launched','Proposal to same client','2026-09-25T12:00:00-04:00');`);
+  const query=()=>db.query("select admin_award_evaluation_preview_v4('2026-09-01',$1,'executor',0,7) v",[advisor]);
+  const v=(await query()).rows[0].v,ex=v.execution;
+  assert.equal(ex.launch_metrics_version,'executor-launch-summary-v1');assert.equal(ex.launch_timeliness_days,7);assert.ok(!('evidence' in ex));
+  const a=ex.launch_counts.filter(x=>x.advisor_id===advisor),sum=key=>a.reduce((n,x)=>n+x[key],0);
+  assert.equal(sum('assigned'),4);assert.equal(sum('launched'),4);assert.equal(sum('direct_launches'),3);assert.equal(sum('inferred_launches'),1);assert.equal(sum('timely_launches'),3);assert.equal(sum('timing_unknown'),0);
+  assert.equal(ex.launch_volume.find(x=>x.advisor_id===advisor).proposal_clients,3);
+  assert.equal(ex.launch_counts.find(x=>x.advisor_id===other).launched,0); // contact alone is not a proposal
+  assert.equal(v.executor_evidence.find(x=>x.member_id===101).launch_timely,true); // reservation precedes late delivery
+  assert.equal(v.executor_evidence.find(x=>x.member_id===104).launch_timely,false); // voided benefit cannot prove timing
+  assert.equal(v.executor_evidence.find(x=>x.member_id===102).pending_no_apply,true);
+  const rules={...defaultAwardRules('2026-11'),executorReviewNote:'Aceptación explícita de los límites de septiembre.'};
+  const id=await prepare(db,99,rules);const saved=await row(db,id);
+  assert.deepEqual(saved.rules_snapshot.deliveryTargets,{});assert.equal(saved.input_snapshot.execution.launch_metrics_version,'executor-launch-summary-v1');await calculate(db,id);
+  await db.exec("update crm_play_redemptions set reserved_at=null,created_at=null where play_member_id=101");
+  assert.equal((await query()).rows[0].v.execution.launch_counts.find(x=>x.advisor_id===advisor&&x.play_id===18).timing_unknown,1);
+  assert.deepEqual((await row(db,id)).input_snapshot,saved.input_snapshot);
+  await assert.rejects(()=>prepare(db,98,{...rules,executorTimelinessDays:32}),/lanzamiento/);
+  await assert.rejects(()=>prepare(db,97,{...rules,executorEvidenceMode:'recorded'}),/respaldados/);
+  await assert.rejects(()=>db.query("select admin_award_evaluation_preview_v4('2026-09-01',null,null,0,0)"),/Plazo/);
+  await auth(db,advisor);await assert.rejects(query,/Solo el administrador/);
+  await db.exec('set role authenticated');await assert.rejects(()=>db.query("select app_private.award_executor_capture_v4('2026-09-01')"),/permission denied/);await db.exec('reset role');
+  await db.exec('set role anon');await assert.rejects(query,/permission denied/);await db.exec('reset role');
+ }finally{await db.close();}
+});
 
 test('reformed capture separates inferred response, infers contact from proposal, deduplicates monthly volume and keeps raw states',async()=>{
  const db=await complete();try{
@@ -105,7 +140,8 @@ test('publication is review-only, past-month-only, immutable and correction pres
   const old=await row(db,first);assert.equal(old.status,'superseded');assert.deepEqual(old.input_snapshot,original.input_snapshot);assert.deepEqual(old.result_snapshot,original.result_snapshot);
   assert.equal((await row(db,second)).supersedes_id,first);assert.equal((await db.query("select count(*)::int n from award_month_reports where status='published'")).rows[0].n,1);
   await assert.rejects(()=>db.exec('delete from award_month_reports'),/inmutable/);
-  const current=await prepare(db,3,defaultAwardRules('2026-10'),'2026-10-01');await calculate(db,current);await assert.rejects(()=>publish(db,current),/en curso/);
+  const currentMonth=(await db.query("select to_char(now() at time zone 'America/Caracas','YYYY-MM-01') as period")).rows[0].period;
+  const current=await prepare(db,3,defaultAwardRules('2026-10'),currentMonth);await calculate(db,current);await assert.rejects(()=>publish(db,current),/en curso/);
  }finally{await db.close();}
 });
 test('September can be corrected with an admin acceptance note, full references and frozen contact target',async()=>{
@@ -114,7 +150,7 @@ test('September can be corrected with an admin acceptance note, full references 
   const rules={...defaultAwardRules('2026-09'),executorEnabled:true,contactTargetPct:80,executorReviewNote:'Aceptación administrativa de septiembre con limitaciones de registro conservadas.',deliveryTargets:{'18':28,'19':14}};
   await assert.rejects(()=>prepare(db,2,{...rules,executorReviewNote:''}),/Septiembre/);
   await assert.rejects(()=>prepare(db,3,{...rules,contactTargetPct:0}),/contacto/);
-  await assert.rejects(()=>prepare(db,4,{...rules,deliveryTargets:{'18':28}}),/metas de entrega/);
+  await assert.rejects(()=>prepare(db,4,{...rules,deliveryTargets:{'18':28}}),/referencias/);
   const revised=await prepare(db,5,rules);assert.equal(await prepare(db,5,rules),revised);const result=await calculate(db,revised);
   assert.equal(result.executorAvailable,true);assert.equal(result.advisors[0].categories.executor.indicators[0].target,80);
   await publish(db,revised,first,'Corrección aceptada de septiembre: contacto 80 y Ejecutor incluido con salvedades.');
