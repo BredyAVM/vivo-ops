@@ -48,3 +48,15 @@ test('combo config gives each burger its own choices and keeps base-price total 
  for(const text of ['Hamburguesas 1','Hamburguesas 2','Elegir hamburguesas 1','Elegir hamburguesas 2','Papas 1','Papas 2','Bebida 1','USD 15,00'])assert.ok(html.includes(text));
  assert.ok(html.includes('1 retiro(s)'));assert.doesNotMatch(html,/@muerdeme|text-3xl|text-4xl/);
 });
+
+test('changed combo groups do not crash and require an explicit reset; current price is disclosed before confirming',()=>{
+ const changed=structuredClone(graph),entry=changed.entries.find(e=>e.entryId===ids.combo)!;
+ const previous=defaultMenuOrderSelection(entry);
+ entry.document.comboGroups[0].quantity=3;
+ const html=renderToStaticMarkup(createElement(Configurator,{graph:changed,initial:previous,onCancel:()=>{},onConfirm:()=>{}}));
+ assert.ok(html.includes('falta revisar'));assert.ok(html.includes('Elegir de nuevo'));assert.ok(html.includes('restablece las opciones'));
+ const b=graph.entries.find(e=>e.entryId===ids.burger)!;
+ const q={version:1,brand:'muerdeme',productId:b.productId!,title:'Anterior',unitUsd:4,selection:defaultMenuOrderSelection(b),revisions:{[b.entryId]:0},detailLines:[]} as const;
+ const priceHtml=renderToStaticMarkup(createElement(Configurator,{graph,initial:q.selection,previousQuote:q,onCancel:()=>{},onConfirm:()=>{}}));
+ assert.ok(priceHtml.includes('Precio anterior: USD 4,00'));assert.ok(priceHtml.includes('actual: USD 5,00'));assert.ok(priceHtml.includes('cancelar conserva'));
+});

@@ -3,8 +3,32 @@ import assert from 'node:assert/strict';
 import { orderMenuGraph,ids } from './order-menu-fixtures.ts';
 import { defaultMenuOrderSelection,quoteMenuOrder,menuQuoteDetailLines,readMenuOrderQuote,decodeOrderMenuGraph,menuUnit } from '../../src/lib/brands/order-menu.ts';
 import { getVisibleEditableDetailLines } from '../../src/lib/orders/order-composer.ts';
+import { repeatMenuQuote, refreshMenuLines, muerdemeConfigurationsChanged } from '../../src/lib/brands/order-menu-repeat.ts';
 import { isInternalOrderDetailLine } from '../../src/lib/crm/play-order.ts';
 const root=(key:'burger'|'combo'|'fries'|'drink',graph=orderMenuGraph())=>graph.entries.find(e=>e.entryId===ids[key])!;
+
+test('repeat refreshes current prices but retains independent burger choices and never copies a stock certificate',async()=>{
+ const graph=orderMenuGraph();const selection=defaultMenuOrderSelection(root('burger',graph));
+ selection.removed=['pickle'];selection.extras=[{entryId:ids.extra,variantKey:'standard',quantity:1}];
+ const old=quoteMenuOrder(graph,selection);root('burger',graph).revision=2;root('burger',graph).document.variants[0].priceUsd=6;
+ const next=repeatMenuQuote(graph,old);assert.equal(next.unitUsd,6.75);assert.equal(old.unitUsd,5.75);assert.deepEqual(next.selection,old.selection);
+ let reads=0;const lines=[...menuQuoteDetailLines(old),'@muerdeme-stock|old-certificate'];
+ const refreshed=await refreshMenuLines([lines,lines,['50 Mini tequeños']],async()=>{reads++;return graph;});
+ assert.equal(reads,1);assert.equal(refreshed[0].quote!.unitUsd,6.75);assert.equal(refreshed[2].quote,null);
+ assert.ok(!menuQuoteDetailLines(refreshed[0].quote!).some(l=>l.startsWith('@muerdeme-stock|')));
+ root('burger',graph).document.variants[0].burger!.extras=[];
+ const failed=await refreshMenuLines([lines],async()=>graph);assert.equal(failed[0].quote,null);assert.match(failed[0].issue!,/no se sustituyeron/);
+ await refreshMenuLines([['VIVO']],async()=>{throw new Error('must not read');});
+});
+
+test('kitchen change detection includes same-price ingredient removals and ignores physical receipts and VIVO notes',()=>{
+ const graph=orderMenuGraph(),s=defaultMenuOrderSelection(root('burger',graph));const before=quoteMenuOrder(graph,s);
+ const after=quoteMenuOrder(graph,{...s,removed:['pickle']});assert.equal(before.unitUsd,after.unitUsd);
+ assert.equal(muerdemeConfigurationsChanged([menuQuoteDetailLines(before)],[menuQuoteDetailLines(after)]),true);
+ assert.equal(muerdemeConfigurationsChanged([menuQuoteDetailLines(before)],[[...menuQuoteDetailLines(before),'@muerdeme-stock|changed']]),false);
+ assert.equal(muerdemeConfigurationsChanged(['VIVO anterior'],['VIVO nuevo']),false);
+ assert.equal(muerdemeConfigurationsChanged([menuQuoteDetailLines(before)],[]),true);
+});
 test('default recipes preserve simple/double choice without adding extras or multiplying ingredients',()=>{
   const graph=orderMenuGraph();const entry=root('burger',graph);
   const simple=defaultMenuOrderSelection(entry),double=defaultMenuOrderSelection(entry,'double');

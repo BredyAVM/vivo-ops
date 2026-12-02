@@ -94,5 +94,40 @@ test('Muérdeme kitchen/stock database integration preserves the VIVO resolver a
    await db.exec('reset role');const after=await stockBalances();assert.ok(after.rows.every((r:{id:number;current_stock_units:string})=>Number(r.current_stock_units)===stocks.find(s=>s.id===r.id)!.currentStock-(quantities.get(r.id)??0)));
    assert.equal((await db.query("select * from public.inventory_planned_flows where status='active'")).rows.length,0);assert.equal((await db.query('select * from public.inventory_movements')).rows.length,quantities.size);
   });
+  await t.test('saved configurations survive menu changes only in their own order, while new purchases use current terms',async()=>{
+   await db.exec('reset role');
+   await db.exec(readFileSync('supabase/migrations/20261202151533_muerdeme_saved_order_configuration_v1.sql','utf8'));
+   await db.exec("update public.orders set status='in_kitchen',attributed_advisor_id='00000000-0000-4000-8000-000000000002' where id=10");
+   await db.exec("insert into public.orders(id,extra_fields)values(11,'{\"pricing\":{\"fx_rate\":884.75}}')");
+   const ledgerBefore=await db.query('select * from public.inventory_movements order by id');
+   await db.exec("update app_private.commercial_brands set sales_enabled=false where code='muerdeme'");await auth();
+   const entry=graph.entries.find(e=>e.entryId===generated[ids.combo])!;
+   const revised=structuredClone(entry.document);revised.variants[0].priceUsd=19;
+   await one('select public.admin_muerdeme_menu_save_v1($1,1,$2,$3)as v',[entry.entryId,revised,randomUUID()]);
+   await db.exec("reset role;update app_private.commercial_brands set sales_enabled=true where code='muerdeme'");await auth();
+   const historical=await one<{preserved:boolean;quote:typeof quote;snapshot:typeof certificate}>(
+    'select public.muerdeme_inventory_preview_v1($1,$2,10,$3)as v',[quote.selection,quote.revisions,certificate!.certificateId]);
+   assert.equal(historical.preserved,true);assert.deepEqual(historical.quote,quote);assert.deepEqual(historical.snapshot,certificate);
+   await assert.rejects(()=>one('select public.muerdeme_inventory_preview_v1($1,$2,11,$3)as v',[quote.selection,quote.revisions,certificate!.certificateId]),/cambiaron/);
+   await assert.rejects(()=>one('select public.muerdeme_order_quote_v1($1,$2)as v',[quote.selection,quote.revisions]),/cambiaron/);
+   await assert.rejects(()=>insert(201,savedNotes,quote.productId,1),/precio/);
+   await db.exec('begin;delete from public.order_items where id=101');
+   await insert(201,savedNotes,quote.productId,quote.unitUsd);await db.exec('commit');
+   assert.deepEqual(readMenuStockSnapshot(await one<string>('select notes as v from public.order_items where id=201')),certificate);
+   const changedGraph=await graphFor('combo');const current=quoteMenuOrder(changedGraph,quote.selection);assert.equal(current.unitUsd,19);
+   await insert(202,menuQuoteDetailLines(current).join('\n'),current.productId,current.unitUsd);
+   const currentStock=readMenuStockSnapshot(await one<string>('select notes as v from public.order_items where id=202'));
+   assert.notEqual(currentStock!.certificateId,certificate!.certificateId);
+   // A receipt retired in an earlier transaction cannot resurrect an old price.
+   await db.exec('delete from public.order_items where id=201');
+   await assert.rejects(()=>insert(203,savedNotes,quote.productId,quote.unitUsd),/cambiaron/);
+   await auth('00000000-0000-4000-8000-000000000004'); // master can read own authorized scope
+   const valid=await one<{preserved:boolean}>('select public.muerdeme_inventory_preview_v1($1,$2,10,$3)as v',[current.selection,current.revisions,currentStock!.certificateId]);assert.equal(valid.preserved,true);
+   await db.exec("reset role;update public.orders set attributed_advisor_id='00000000-0000-4000-8000-000000000004' where id=10");
+   await auth('00000000-0000-4000-8000-000000000002');
+   assert.equal(await one('select app_private.muerdeme_preserved_quote_v1(10,$1,$2,false)as v',[currentStock!.certificateId,current]),null);
+   await auth('','anon');await assert.rejects(()=>one('select app_private.muerdeme_preserved_quote_v1(10,$1,$2,false)as v',[currentStock!.certificateId,current]),/permission denied/);
+   await auth();await db.exec('reset role');assert.deepEqual(await db.query('select * from public.inventory_movements order by id'),ledgerBefore);
+  });
  }finally{await db.close();}
 });

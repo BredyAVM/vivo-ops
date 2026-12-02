@@ -56,8 +56,9 @@ function UnitOptions({ unit, graph, onChange, compactFries = false }: { unit: Me
   </div>;
 }
 
-export function MuerdemeProductConfigurator({ graph, initial, onCancel, onConfirm, validateQuote = quoteMuerdemeOrderProduct }: {
+export function MuerdemeProductConfigurator({ graph, initial, previousQuote, onCancel, onConfirm, validateQuote = quoteMuerdemeOrderProduct }: {
   graph: OrderMenuGraph; initial: MenuOrderSelection; onCancel: () => void; onConfirm: (quote: MenuOrderQuote) => void;
+  previousQuote?: MenuOrderQuote;
   validateQuote?: typeof quoteMuerdemeOrderProduct;
 }) {
   const [selection, setSelection] = useState(initial);
@@ -92,6 +93,7 @@ export function MuerdemeProductConfigurator({ graph, initial, onCancel, onConfir
       </> :
         root.document.comboGroups.flatMap(group => Array.from({ length: group.quantity }, (_, position) => {
           const slot = selection.slots.find(s => s.groupKey === group.key && s.position === position)!;
+          if (!slot) return <p key={`${group.key}:${position}`} role="alert">{group.label} {position + 1}: falta revisar esta opción del menú actual.</p>;
           const component = graph.entries.find(e => e.entryId === slot.entryId);
           const componentVariant = component?.document.variants.find(v => v.key === slot.variantKey);
           const patch = (next: MenuUnitChoice) => setSelection(current => ({ ...current, slots: current.slots.map(s =>
@@ -116,7 +118,12 @@ export function MuerdemeProductConfigurator({ graph, initial, onCancel, onConfir
     {quote ? <details className="min-w-0 text-[#BDBDC7]"><summary className="min-h-9 cursor-pointer content-center">Ver desglose</summary>
       <ul className="space-y-1 break-words">{quote.detailLines.map((line, i) => <li key={i}>{line}</li>)}</ul></details> : null}
     {quote ? <MuerdemePreparationPreview quote={quote} /> : null}
+    {previousQuote && quote && (JSON.stringify(previousQuote.revisions) !== JSON.stringify(quote.revisions) || previousQuote.unitUsd !== quote.unitUsd) ?
+      <p className="text-amber-200">Precio anterior: {money(previousQuote.unitUsd)} · actual: {money(quote.unitUsd)}. Al añadir se aplicará esta configuración vigente; cancelar conserva el pedido sin cambios.</p> : null}
     {error || issue ? <p role="alert" className="text-red-300">{error || issue}</p> : null}
+    {issue && !root.document.archived ? <button type="button" className={button} disabled={busy} onClick={() => {
+      setSelection(defaultMenuOrderSelection(root)); setError('');
+    }}>Elegir de nuevo · restablece las opciones de este producto</button> : null}
     <div className="flex flex-wrap items-center justify-end gap-2"><button type="button" className={button} disabled={busy} onClick={onCancel}>Cancelar</button>
       <button type="button" className={`${button} border-[#FFFF00] bg-[#FFFF00] font-medium !text-black`} disabled={busy || !quote} onClick={async () => {
         if (!quote || busy) return;
@@ -193,7 +200,7 @@ export default function MuerdemeOrderPicker({ onAdd, edit, onEditDone, disabled 
       {result && (result.page > 1 || result.hasNext) ? <div className="flex gap-2"><button type="button" className={button} disabled={busy || result.page === 1} onClick={() => consult(result.page - 1)}>Anterior</button>
         <button type="button" className={button} disabled={busy || !result.hasNext} onClick={() => consult(result.page + 1)}>Siguiente</button></div> : null}
       {graph && initial ? <MuerdemeProductConfigurator key={`${initial.entryId}:${editKey ?? 'new'}:${graph.entries.map(e => e.revision).join(',')}`}
-        graph={graph} initial={initial} onCancel={() => { setGraph(null); setInitial(null); setEditKey(null); onEditDone?.(); }}
+        graph={graph} initial={initial} previousQuote={edit?.quote} onCancel={() => { setGraph(null); setInitial(null); setEditKey(null); onEditDone?.(); }}
         onConfirm={quote => { onAdd(quote, graph.salesEnabled); setGraph(null); setInitial(null); setEditKey(null); onEditDone?.(); }} /> : null}
     </div> : null}
     {error ? <p role="alert" className="text-red-300">{error}</p> : null}

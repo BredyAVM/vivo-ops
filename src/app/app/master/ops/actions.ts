@@ -2,7 +2,7 @@
 import { isSalesChannel, type SalesChannel } from "@/lib/clients/commercial-classification";
 import { countsTowardCrmMinimum } from "@/lib/crm/benefit-eligibility";
 import { verifyMuerdemeOrderItems } from "@/lib/brands/order-menu-save";
-import { readMenuOrderQuote } from "@/lib/brands/order-menu";
+import { hasMenuOrderDetails, readMenuOrderQuote } from "@/lib/brands/order-menu";
 import type {RewardOrderFunding} from '@/components/rewards/RewardOrderBadge';
 
 import { revalidatePath } from "next/cache";
@@ -44,6 +44,7 @@ import type {
 } from "../_components/MasterOrderDetailCore";
 import { getMasterOpsOrderEditorValidationIssues } from "./order-editor-validation";
 import { buildRepeatedMasterOpsOrder, type RepeatOrderSource } from "./order-repeat";
+import { refreshMuerdemeOrderLines } from "@/lib/brands/order-menu-actions";
 import {
   isMasterOpsOrderPaymentMethod,
   normalizeMasterOpsOrderPaymentMethod,
@@ -2722,7 +2723,9 @@ export async function loadMasterOpsOrderCreateDataAction(
     },
     ...lookups,
   };
-  return repeatSource ? buildRepeatedMasterOpsOrder(defaults, repeatSource) : defaults;
+  return repeatSource ? buildRepeatedMasterOpsOrder(defaults, repeatSource,
+    repeatSource.items.some(item => hasMenuOrderDetails(item.notes))
+      ? await refreshMuerdemeOrderLines(repeatSource.items.map(item => item.notes)) : []) : defaults;
 }
 
 async function loadMasterOpsRepeatSource(

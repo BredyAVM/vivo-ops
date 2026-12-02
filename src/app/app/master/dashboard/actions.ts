@@ -30,6 +30,8 @@ import { createClient } from '@supabase/supabase-js';
 import { createSupabaseServer } from '@/lib/supabase/server';
 import { requireAuthContext, requireMasterOrAdminContext } from '@/lib/auth';
 import { verifyMuerdemeOrderItems } from '@/lib/brands/order-menu-save';
+import { readMenuOrderQuote } from '@/lib/brands/order-menu';
+import { muerdemeConfigurationsChanged } from '@/lib/brands/order-menu-repeat';
 import {isMuerdemeCommissionLine,applyMuerdemeIncentives}from'@/lib/brands/order-incentives';
 import {loadMuerdemeCommissionCandidates}from'@/lib/brands/order-incentive-data';
 import { sendPushToAdvisorDevices, sendPushToRoleDevices } from '@/lib/push';
@@ -8810,6 +8812,7 @@ export async function updateOrderAction(input: {
       product_name_snapshot: item.product_name_snapshot,
       qty: Number(item.qty || 0),
       line_total_usd: Number(item.line_total_usd || 0),
+      muerdeme_configuration: readMenuOrderQuote(item.notes),
     })),
   );
   const nextItemsSignature = stableStringify(
@@ -8817,9 +8820,12 @@ export async function updateOrderAction(input: {
       product_name_snapshot: item.productNameSnapshot,
       qty: Number(item.qty || 0),
       line_total_usd: Number(item.lineTotalUsd || 0),
+      muerdeme_configuration: readMenuOrderQuote(item.editableDetailLines),
     })),
   );
   const itemsChanged = previousItemsSignature !== nextItemsSignature;
+  const notifyKitchen = currentOrder.status === 'in_kitchen' || (currentOrder.status === 'ready' &&
+    muerdemeConfigurationsChanged((previousOrderItems ?? []).map(item => item.notes), input.items.map(item => item.editableDetailLines)));
   const changeMeta = getChangeSectionsSummary({
     changedFields,
     itemsChanged,
@@ -8835,14 +8841,14 @@ export async function updateOrderAction(input: {
       title:
         currentOrder.status === 'queued'
           ? 'Orden modificada para re-aprobacion'
-          : currentOrder.status === 'in_kitchen'
+          : notifyKitchen
             ? 'Orden modificada durante preparación'
             : 'Orden modificada',
       message:
         changeMeta.summary.length > 0
           ? changeMeta.summary.join(' ')
           : 'Se realizaron cambios en la orden.',
-      severity: currentOrder.status === 'queued' || currentOrder.status === 'in_kitchen' ? 'warning' : 'info',
+      severity: currentOrder.status === 'queued' || notifyKitchen ? 'warning' : 'info',
       actorUserId: user.id,
       payload: {
         changed_sections: changeMeta.sections,
@@ -8857,7 +8863,7 @@ export async function updateOrderAction(input: {
       recipients: [
         { targetRole: 'master', requiresAction: currentOrder.status === 'queued' },
         { targetUserId: attributedAdvisorId },
-        ...(currentOrder.status === 'in_kitchen'
+        ...(notifyKitchen
           ? [{ targetRole: 'kitchen' as const, requiresAction: true }]
           : []),
       ],

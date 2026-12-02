@@ -49,6 +49,16 @@ test('stale menu does not silently reprice an order',async()=>{
  await assert.rejects(()=>verifyMuerdemeOrderItems(control.supabase,[item()]),/menú cambió/);
 });
 
+test('existing server-certified configuration keeps its price without requesting a current quote; forged receipt amounts and duplicates fail',async()=>{
+ const snapshot={version:1,entryId:quote.selection.entryId,productId:quote.productId,certificateId:'00000000-0000-4000-8000-000000000099',status:'ready',recipeRevisions:{},issues:[],lines:[],kitchen:[]};
+ const saved=()=>({...item(),editableDetailLines:[...menuQuoteDetailLines(quote),'@muerdeme-stock|'+JSON.stringify(snapshot)]});
+ control.reset();control.setResponse(name=>({data:name==='muerdeme_order_menu_search_v1'?{salesEnabled:true}:name==='muerdeme_inventory_preview_v1'?{snapshot,preserved:true,quote}:null,error:null}));
+ await verifyMuerdemeOrderItems(control.supabase,[saved()],10);
+ assert.equal(control.calls.some(c=>c[0]==='muerdeme_order_quote_v1'),false);
+ await assert.rejects(()=>verifyMuerdemeOrderItems(control.supabase,[{...saved(),sourcePriceAmount:1}],10),/conserva/);
+ await assert.rejects(()=>verifyMuerdemeOrderItems(control.supabase,[saved(),saved()],10),/duplicar/);
+});
+
 test('missing physical preparation rejects before any client/order writer is called',async()=>{
  control.reset();control.setResponse(name=>({data:name==='muerdeme_order_menu_search_v1'?{salesEnabled:true}:name==='muerdeme_inventory_preview_v1'?{snapshot:{status:'pending'}}:quote,error:null}));
  await assert.rejects(()=>verifyMuerdemeOrderItems(control.supabase,[item()]),/preparación e inventario/);

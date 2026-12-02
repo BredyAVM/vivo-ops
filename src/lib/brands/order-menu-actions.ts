@@ -3,6 +3,19 @@
 import { requireAuthContext } from '@/lib/auth';
 import { isMenuId, isMenuReferenceId } from './menu-model';
 import { decodeOrderMenuGraph, parseMenuOrderSelection, readMenuOrderQuote, MUERDEME_DETAIL_PREFIX } from './order-menu';
+import { refreshMenuLines } from './order-menu-repeat';
+
+export async function refreshMuerdemeOrderLines(lines: (string[] | string | null)[]) {
+  const { supabase } = await seller();
+  if (!Array.isArray(lines) || lines.length > 60 || lines.some(line =>
+    line !== null && (typeof line !== 'string' && (!Array.isArray(line) || line.some(x => typeof x !== 'string'))
+      || JSON.stringify(line).length > 120000))) throw new Error('Revisa las configuraciones que deseas repetir.');
+  return refreshMenuLines(lines, async entryId => {
+    const { data, error } = await supabase.rpc('muerdeme_order_menu_graph_v1', { p_entry_id: entryId });
+    if (error) throw new Error('No se pudo consultar el menú vigente.');
+    return decodeOrderMenuGraph(data);
+  });
+}
 
 async function seller() {
   const ctx = await requireAuthContext();

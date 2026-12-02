@@ -7,6 +7,7 @@ import { countsTowardCrmMinimum, dailyBenefitConflict, isDeliveryProduct } from 
 import { type FormEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { hasMenuOrderDetails, menuQuoteDetailLines, readMenuOrderQuote, type MenuOrderQuote } from '@/lib/brands/order-menu';
+import { refreshMuerdemeOrderLines } from '@/lib/brands/order-menu-actions';
 const MuerdemeOrderPicker = dynamic(() => import('@/components/orders/MuerdemeOrderPicker'));
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -2261,8 +2262,26 @@ export default function AdvisorOrderComposer({
             : recalculationRequested
               ? recalculationRate
               : toSafeNumber(pricing?.fx_rate, activeRate);
-          const orderItems = existingOrderItems.map((item) => {
+          const menuResults = (isRepeatingOrder || recalculationRequested) && existingOrderItems.some(item => hasMenuOrderDetails(item.notes))
+            ? await refreshMuerdemeOrderLines(existingOrderItems.map(item => item.notes)) : [];
+          const menuRepeatIssues: string[] = [];
+          const orderItems = existingOrderItems.map((item, itemIndex) => {
             const relatedProduct = Array.isArray(item.product) ? item.product[0] ?? null : item.product;
+
+            if ((isRepeatingOrder || recalculationRequested) && hasMenuOrderDetails(item.notes)) {
+              const result = menuResults[itemIndex];
+              const quote = result?.quote;
+              if (!quote || quote.productId !== Number(item.product_id) || Number(item.qty) !== 1) {
+                skippedRepeatItems.push(item);
+                menuRepeatIssues.push(`${item.product_name_snapshot}: ${result?.issue ?? 'revisa la configuración'}`);
+                return null;
+              }
+              return { localId: `repeat-menu-${item.id}`, persistedOrderItemId: isRepeatingOrder ? undefined : Number(item.id),
+                product_id: quote.productId, product_type: 'product', sku_snapshot: null, product_name_snapshot: quote.title,
+                units_per_service: 0, qty: 1, source_price_currency: 'USD', source_price_amount: quote.unitUsd,
+                unit_price_usd_snapshot: quote.unitUsd, line_total_usd: quote.unitUsd, editable_detail_lines: menuQuoteDetailLines(quote),
+              } satisfies DraftItem;
+            }
 
             // Repeating is a new purchase; recalculating an existing order is not.
             if (isRepeatingOrder) {
@@ -2484,7 +2503,7 @@ export default function AdvisorOrderComposer({
             setInfo(
               recalculationRequested
                 ? skippedRepeatItems.length > 0
-                  ? `Pedido listo para recalcular con tasa vigente. ${skippedRepeatItems.length} item${skippedRepeatItems.length === 1 ? '' : 's'} ya no esta${skippedRepeatItems.length === 1 ? '' : 'n'} activo${skippedRepeatItems.length === 1 ? '' : 's'} y debe revisarlo master/admin.`
+                  ? `Pedido listo para recalcular con tasa vigente. ${skippedRepeatItems.length} producto(s) requieren revisión. ${menuRepeatIssues.join(' ')}`
                   : 'Pedido listo para recalcular con precios y tasa vigentes.'
                 : 'Pedido listo para corregir.'
             );
@@ -2493,7 +2512,7 @@ export default function AdvisorOrderComposer({
             setExistingOrderStatus('');
             setInfo(
               skippedRepeatItems.length > 0
-                ? `Pedido base listo para repetir con precios vigentes. ${skippedRepeatItems.length} item${skippedRepeatItems.length === 1 ? '' : 's'} ya no esta${skippedRepeatItems.length === 1 ? '' : 'n'} activo${skippedRepeatItems.length === 1 ? '' : 's'} y no se copio${skippedRepeatItems.length === 1 ? '' : 'n'}.`
+                ? `Pedido base listo para repetir con precios vigentes. No se copiaron ${skippedRepeatItems.length} producto(s) no disponibles. ${menuRepeatIssues.join(' ')}`
                 : 'Pedido base listo para repetir con precios, tasa y condiciones vigentes.'
             );
           }

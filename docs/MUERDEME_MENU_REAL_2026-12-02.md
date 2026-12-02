@@ -1,6 +1,6 @@
 # Menú comercial de Muérdeme
 
-El menú aprobado quedó cargado el 2 de diciembre de 2026, sin habilitar ventas ni descontar inventario. Reutiliza el catálogo configurable y sus revisiones existentes; no agrega tablas ni columnas. Los bloques 13 a 16 de la ruta de integración continúan pendientes.
+El menú aprobado quedó cargado el 2 de diciembre de 2026, sin habilitar ventas ni descontar inventario. Reutiliza el catálogo configurable y sus revisiones existentes; no agrega tablas ni columnas. El [bloque 13 de modificaciones y repetición](MUERDEME_BLOCK_13_ORDER_CHANGES_2026-12-02.md) está implementado; continúan pendientes los bloques 14 a 16.
 
 ## Precios y composición
 

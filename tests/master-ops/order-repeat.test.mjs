@@ -17,11 +17,27 @@ const compile = (source, dependencies = {}) => {
 const snapshots = compile(read('src/lib/pricing/order-snapshots.ts'));
 const composition = compile(read('src/lib/orders/order-composer.ts'));
 const persistence = compile(read('src/lib/orders/order-detail-persistence.ts'));
+const menuModel = compile(read('src/lib/brands/menu-model.ts'));
+const menuOrder = compile(read('src/lib/brands/order-menu.ts'), { './menu-model.ts': menuModel });
 const { buildRepeatedMasterOpsOrder: repeat } = compile(read('src/app/app/master/ops/order-repeat.ts'), {
   '@/lib/pricing/order-snapshots': snapshots, '@/lib/orders/order-composer': composition,
   '@/lib/orders/order-detail-persistence': persistence,
+  '@/lib/brands/order-menu': menuOrder,
 });
 const json = value => JSON.parse(JSON.stringify(value));
+
+test('Muérdeme repeats from its refreshed quote despite the intentionally inactive zero-priced adapter', () => {
+  const { defaults, source } = fixtures();
+  const quote={version:1,brand:'muerdeme',productId:230,title:'Muérdeme simple',unitUsd:6.99,
+    selection:{entryId:'00000000-0000-4000-8000-000000000010',variantKey:'single',removed:['onion'],extras:[],friesUpgrade:null,slots:[]},revisions:{},detailLines:['Sin cebolla']};
+  source.items=[{productId:230,productName:'Muérdeme',qty:1,notes:menuOrder.menuQuoteDetailLines(quote).join('\n')}];
+  const result=repeat(defaults,source,[{quote,issue:null}]);
+  assert.equal(result.order.items[0].sourcePriceAmount,6.99);assert.equal(result.order.items[0].lineTotalBsSnapshot,6291);
+  assert.equal(result.order.items[0].orderItemId,null);assert.equal(result.order.items[0].adminPriceOverrideUsd,null);
+  assert.equal(result.order.items[0].commissionInheritedValue,0);
+  const failed=repeat(defaults,source,[{quote:null,issue:'Presentación retirada'}]);assert.equal(failed.order.items.length,0);
+  assert.match(failed.repeatSummary.skippedItems[0],/Muérdeme: Presentación retirada/);
+});
 const product = (id, currency = 'USD', amount = 14) => ({ id, name: `Producto ${id}`, sku: `P${id}`,
   isActive: true, discretionaryAllowed: true, sourcePriceCurrency: currency, sourcePriceAmount: amount, basePriceUsd: 1 });
 function fixtures() {
@@ -130,6 +146,8 @@ function actionRuntime({ unauthorized = false, missing = false, itemsError = fal
       productComponents: defaults.productComponents, advisors: defaults.advisors, activeRate: defaults.activeRate }),
     getDefaultScheduleFields: focus => ({ deliveryDate: focus ?? '2026-10-23' }),
     buildRepeatedMasterOpsOrder: repeat, asOpsRecord: value => value ?? {},
+    hasMenuOrderDetails: menuOrder.hasMenuOrderDetails,
+    refreshMuerdemeOrderLines: async () => { throw new Error('VIVO must not load Muérdeme'); },
     cleanText: (value, fallback = '') => value || fallback, one: value => Array.isArray(value) ? value[0] ?? null : value,
     mapClient: value => value,
   });

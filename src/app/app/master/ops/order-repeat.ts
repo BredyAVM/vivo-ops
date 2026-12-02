@@ -2,6 +2,8 @@ import type { MasterOpsEditClient, MasterOpsEditData, MasterOpsEditOrderItem } f
 import { buildComponentDetailLines } from '@/lib/orders/order-composer';
 import { persistableOrderDetailLines } from '@/lib/orders/order-detail-persistence';
 import { calculateOrderLineSnapshot } from '@/lib/pricing/order-snapshots';
+import { hasMenuOrderDetails, menuQuoteDetailLines } from '@/lib/brands/order-menu';
+import type { RepeatedMenuResult } from '@/lib/brands/order-menu-repeat';
 
 export type RepeatOrderSource = {
   id: number;
@@ -17,11 +19,28 @@ export type RepeatOrderSource = {
 };
 
 /** A template is not a clone: only purchase choices cross into the new order. */
-export function buildRepeatedMasterOpsOrder(defaults: MasterOpsEditData, source: RepeatOrderSource): MasterOpsEditData {
+export function buildRepeatedMasterOpsOrder(defaults: MasterOpsEditData, source: RepeatOrderSource, menuResults: RepeatedMenuResult[] = []): MasterOpsEditData {
   const catalogById = new Map(defaults.catalogItems.map(product => [product.id, product]));
   const skippedItems: string[] = [];
   const items: MasterOpsEditOrderItem[] = [];
   for (const [index, previous] of source.items.entries()) {
+    if (hasMenuOrderDetails(previous.notes)) {
+      const result = menuResults[index];
+      const quote = result?.quote;
+      if (!quote || quote.productId !== previous.productId || previous.qty !== 1) {
+        skippedItems.push(`${previous.productName}: ${result?.issue ?? 'revisa su configuración en Muérdeme'}`);
+        continue;
+      }
+      const snapshot = calculateOrderLineSnapshot({ sourceCurrency: 'USD', sourceAmount: quote.unitUsd, quantity: 1, fxRate: defaults.activeRate ?? 0 });
+      items.push({ orderItemId: null, localId: `repeat-${source.id}-${index}`, productId: quote.productId,
+        productNameSnapshot: quote.title, skuSnapshot: null, qty: 1, sourcePriceCurrency: 'USD', sourcePriceAmount: quote.unitUsd,
+        unitPriceUsdSnapshot: snapshot.unitUsd, lineTotalUsd: snapshot.lineUsd, unitPriceBsSnapshot: snapshot.unitBs,
+        lineTotalBsSnapshot: snapshot.lineBs, pricingFxRateSnapshot: defaults.activeRate,
+        editableDetailLines: menuQuoteDetailLines(quote), adminPriceOverrideUsd: null, adminPriceOverrideCurrency: null,
+        adminPriceOverrideReason: null, adminPriceOverrideByUserId: null, adminPriceOverrideAt: null,
+        commissionInheritedMode: 'fixed_item', commissionInheritedValue: 0 });
+      continue;
+    }
     const product = catalogById.get(previous.productId);
     if (!product?.isActive || product.discretionaryAllowed === false || !Number.isFinite(previous.qty) || previous.qty <= 0) {
       skippedItems.push(previous.productName);
