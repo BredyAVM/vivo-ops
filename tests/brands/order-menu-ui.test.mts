@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { orderMenuGraph, ids } from './order-menu-fixtures.ts';
 import { defaultMenuOrderSelection } from '../../src/lib/brands/order-menu.ts';
 import { approvedMenu, approvedMenuIds } from '../../scripts/data/muerdeme-menu-20261202.ts';
-const stub='data:text/javascript,export async function loadMuerdemeOrderMenu(){};export async function quoteMuerdemeOrderProduct(){};export async function searchMuerdemeOrderMenu(){};';
+const stub='data:text/javascript,export async function loadMuerdemeOrderMenu(){};export async function loadMuerdemeTastingBalances(){return []};export async function quoteMuerdemeOrderProduct(){};export async function searchMuerdemeOrderMenu(){};';
 Reflect.get(nodeModule,'registerHooks')({resolve(s,c,next){
  if(s==='next/dynamic')return{url:'data:text/javascript,export default function dynamic(){return function Deferred(){return null;}}',shortCircuit:true};
  if(s==='@/lib/brands/order-menu-actions')return{url:stub,shortCircuit:true};

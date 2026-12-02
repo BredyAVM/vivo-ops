@@ -15,7 +15,10 @@ export function muerdemeConfigurationsChanged(before: (string[] | string | null)
 /** A new purchase keeps choices, never historical prices or physical certificates.
  * Removed options require a human choice; there is no automatic replacement. */
 export function repeatMenuQuote(graph: OrderMenuGraph, previous: MenuOrderQuote): MenuOrderQuote {
-  const next = quoteMenuOrder(graph, previous.selection);
+  // Repeating a purchase never silently spends another tasting allowance.
+  const selection = { ...previous.selection };
+  delete selection.tastingAdvisorId;
+  const next = quoteMenuOrder(graph, selection);
   if (next.productId !== previous.productId) throw new Error('El producto cambió de identidad. Selecciónalo de nuevo.');
   return next;
 }

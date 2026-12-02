@@ -4,6 +4,14 @@ import { requireAuthContext } from '@/lib/auth';
 import { isMenuId, isMenuReferenceId } from './menu-model';
 import { decodeOrderMenuGraph, parseMenuOrderSelection, readMenuOrderQuote, MUERDEME_DETAIL_PREFIX } from './order-menu';
 import { refreshMenuLines } from './order-menu-repeat';
+import { readTastingBalances } from './tasting';
+
+export async function loadMuerdemeTastingBalances() {
+  const { supabase } = await seller();
+  const { data, error } = await supabase.rpc('muerdeme_tasting_balances_v1');
+  if (error) throw new Error('No se pudieron consultar los cupos de degustación. Puedes continuar con una venta normal.');
+  return readTastingBalances(data);
+}
 
 export async function refreshMuerdemeOrderLines(lines: (string[] | string | null)[]) {
   const { supabase } = await seller();
