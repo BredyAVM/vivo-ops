@@ -9,6 +9,7 @@ import { rewardFundingChanged } from '@/lib/rewards/order-funding';
 import { createClient } from '@supabase/supabase-js';
 import { requireAuthContext } from '@/lib/auth';
 import { verifyMuerdemeOrderItems } from '@/lib/brands/order-menu-save';
+import { hasMenuOrderDetails } from '@/lib/brands/order-menu';
 import { canAdvisorModifyOrder } from '@/lib/domain/order-domain';
 import { loadAdvisorCrmOrderContext } from '@/lib/crm/advisor-order-context';
 import { decideCatalogGift, type CatalogGiftCandidate } from '@/lib/crm/catalog-gift';
@@ -1120,7 +1121,10 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
 
       return {
         product_id: productId,
-        draft_price_agreement_key: draftId == null ? null : String(item.draftPriceAgreementKey || '').slice(0, 200) || null,
+        // Configured menu prices were verified above and are certified again
+        // by the database menu guard. They are not native catalog agreements.
+        draft_price_agreement_key: draftId == null || hasMenuOrderDetails(details[index])
+          ? null : String(item.draftPriceAgreementKey || '').slice(0, 200) || null,
         qty,
         pricing_origin_currency: item.sourcePriceCurrency === 'VES' ? 'VES' : 'USD',
         pricing_origin_amount: sourcePriceAmount,

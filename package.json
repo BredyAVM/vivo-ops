@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:configured-drafts": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/advisor-configured-draft.test.mts tests/brands/order-menu-entrypoints.test.mts tests/brands/counter-menu-postgres.test.mts tests/crm/advisor-order-atomic-create.test.mts tests/pricing/agreed-draft-db.mjs",
     "test:muerdeme-opening": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/opening.test.mts tests/brands/counter-menu-postgres.test.mts",
     "test:brand-analytics": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/analytics.test.mts",
     "test:catalog-ui": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test tests/brands/unified-catalog.test.mts tests/brands/order-menu-ui.test.mts tests/brands/counter-menu-ui.test.mts",

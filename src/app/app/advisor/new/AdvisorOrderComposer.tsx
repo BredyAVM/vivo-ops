@@ -4292,7 +4292,7 @@ export default function AdvisorOrderComposer({
 
         return {
           orderItemId: item.persistedOrderItemId ?? null,
-          draftPriceAgreementKey: activeDraftId && !isEditingOrder && !item.reward && !item.crm_benefit ? item.localId : null,
+          draftPriceAgreementKey: activeDraftId && !isEditingOrder && !item.reward && !item.crm_benefit && !hasMenuOrderDetails(item.editable_detail_lines) ? item.localId : null,
           rewardGrantId: item.reward?.grantId ?? null,
           rewardPurpose: item.reward?.purpose ?? null,
           rewardAmountUsd: item.reward?.amountUsd ?? null,

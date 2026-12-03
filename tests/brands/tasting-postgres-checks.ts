@@ -43,6 +43,37 @@ export async function verifyTastingCampaign(db: PGlite, t: TestContext, entries:
     values(1,'DEG-TEST','advisor','queued',$1,$1,'{"pricing":{"fx_rate":860}}') returning id as v`, [id(2)]);
   const add = (order: number, q = gift) => one<number>(`insert into public.order_items(order_id,product_id,qty,notes,pricing_origin_currency,pricing_origin_amount)
     values($1,$2,1,$3,'USD',$4) returning id as v`, [order, q.productId, menuQuoteDetailLines(q).join('\n'), q.unitUsd]);
+  // Include the real ordinary-catalog guard: the earlier menu-only fixture
+  // missed that adapters are intentionally inactive in the VIVO catalogue.
+  await db.exec('reset role');
+  await db.exec(`create or replace function auth.jwt()returns jsonb language sql stable as $$select jsonb_build_object('role','authenticated')$$;
+    alter table public.order_items add column if not exists crm_coupon_source_currency text,
+      add column if not exists crm_coupon_source_amount numeric,add column if not exists crm_coupon_discount_usd numeric;
+  `);
+  await db.exec(readFileSync('tests/brands/fixtures/crm-order-item-guard-20261203.sql', 'utf8'));
+  await db.exec(`create trigger crm_order_items_guard before insert or update on public.order_items
+    for each row execute function app_private.crm_order_item_guard_v1()`);
+  await auth();
+  await t.test('the installed ordinary guard reproduces the inactive adapter failure before the correction', async () => {
+    const order = await createOrder();
+    await assert.rejects(() => add(order), /ya no está disponible/);
+    assert.equal(await one('select count(*)::int as v from public.order_items where order_id=$1', [order]), 0);
+  });
+  await db.exec('reset role');
+  const catalogueBefore = await db.query('select * from public.products order by id');
+  await db.exec(readFileSync('supabase/migrations/20261203142254_muerdeme_configured_advisor_drafts_v1.sql', 'utf8'));
+  assert.deepEqual(await db.query('select * from public.products order by id'), catalogueBefore);
+  assert.deepEqual(await vivoPrice(), beforeVivo);
+  await auth();
+  await t.test('an inactive VIVO product or an unconfigured adapter stays blocked after the correction', async () => {
+    const order = await createOrder();
+    await db.exec('reset role; update public.products set is_active=false where id=3'); await auth();
+    await assert.rejects(() => one(`insert into public.order_items(order_id,product_id,qty,notes,pricing_origin_currency,pricing_origin_amount)
+      values($1,3,1,$2,'USD',0) returning id as v`, [order, menuQuoteDetailLines(gift).join('\n')]), /ya no está disponible/);
+    await assert.rejects(() => one(`insert into public.order_items(order_id,product_id,qty,pricing_origin_currency,pricing_origin_amount)
+      values($1,$2,1,'USD',0) returning id as v`, [order, gift.productId]), /ya no está disponible/);
+    await db.exec('reset role; update public.products set is_active=true where id=3'); await auth();
+  });
   const orders: number[] = [], items: number[] = [];
   await t.test('a forged Muérdeme marker cannot reprice a VIVO item after the ordinary-pricing patch', async () => {
     const order = await createOrder();
