@@ -85,12 +85,17 @@ test('missing money, wrong order, unknown mode and stale date fail closed', () =
   }
 });
 
-test('a settled order shows zero and a closed state with positive debt is rejected', () => {
+test('a settled order shows zero for subcent USD residue only when there is no Bs due', () => {
   const paid = { ...state, collection_mode: 'closed', pending_usd: 0, pending_bs: 0 };
   const build = (row: PaymentQuoteState) => buildOrderPaymentQuote({ orderId: 2934, state: row, activeRate: 860.2, now });
   assert.match(build(paid).text, /Sin deuda pendiente/);
-  assert.throws(() => build({ ...paid, pending_bs: 1 }), /importe pendiente/);
-  assert.throws(() => build({ ...paid, pending_usd: 1 }), /importe pendiente/);
+  for (const residue of ['0.0000322580645161', '0.0099']) {
+    const quote = build({ ...paid, pending_usd: residue });
+    assert.equal(quote.pendingUsd, 0);
+    assert.match(quote.text, /Sin deuda pendiente/);
+  }
+  assert.throws(() => build({ ...paid, pending_usd: 0.009, pending_bs: 0.01 }), /importe pendiente/);
+  assert.throws(() => build({ ...paid, pending_usd: 0.01 }), /importe pendiente/);
 });
 
 test('anonymous and unauthorized roles cannot read an order', async () => {

@@ -67,10 +67,13 @@ export function buildOrderPaymentQuote(input: {
     throw new Error('La orden requiere revisar su regla de cobranza antes de cotizar.');
   }
   // These are certified balances. Never rebuild Bs from the displayed, rounded USD balance.
-  const pendingUsd = validAmount(state.pending_usd, 'saldo USD');
+  let pendingUsd = validAmount(state.pending_usd, 'saldo USD');
   const pendingBs = validAmount(state.pending_bs, 'saldo Bs');
-  if (state.collection_mode === 'closed' && (pendingUsd > 0 || pendingBs > 0)) {
-    throw new Error('La orden figura saldada con un importe pendiente. Solicita revisar el saldo.');
+  if (state.collection_mode === 'closed') {
+    if (pendingUsd >= 0.01 || pendingBs > 0) {
+      throw new Error('La orden figura saldada con un importe pendiente. Solicita revisar el saldo.');
+    }
+    pendingUsd = 0;
   }
   const exchangeRate = state.collection_mode === 'snapshot_quote'
     ? validAmount(state.snapshot_rate_bs_per_usd, 'tasa del presupuesto') : activeRate;

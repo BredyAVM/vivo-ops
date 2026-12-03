@@ -158,6 +158,34 @@ test('rate protection — actual PostgreSQL regressions',async(t)=>{
    await assert.rejects(db.query('select * from app_private.payment_rate_reviews_v1'),/permission denied/);
    await db.exec("reset role; set test.role='admin'; set test.uid='"+actor+"'; update exchange_rates set rate_bs_per_usd=900");
   });
+  await t.test('owner advisor, master and admin can each certify the remaining balance after an abono', async () => {
+    await db.exec('begin');
+    try {
+      const id = await makeOrder(14, 800);
+      await confirm(id, 5, null, 'USD');
+      await db.exec('update exchange_rates set rate_bs_per_usd=1000');
+      const before = await snapshot();
+      const roles = [
+        ['advisor', actor],
+        ['master', '00000000-0000-0000-0000-000000000002'],
+        ['admin', '00000000-0000-0000-0000-000000000003'],
+      ];
+      for (const [role, userId] of roles) {
+        await db.query('insert into auth.users(id) values($1) on conflict do nothing', [userId]);
+        await db.query("select set_config('test.role',$1,true),set_config('test.uid',$2,true)", [role, userId]);
+        await db.exec('set local role authenticated');
+        const quote = (await db.query('select record_order_payment_quote_v1($1) v', [id])).rows[0].v;
+        assert.ok(quote.certificateId, role);
+        assert.equal(Number(quote.pendingUsd), 9, role);
+        assert.equal(Number(quote.pendingBs), 9000, role);
+        assert.equal(Number(quote.exchangeRate), 1000, role);
+        await db.exec('reset role');
+      }
+      assert.deepEqual(await snapshot(), before);
+    } finally {
+      await db.exec('rollback');
+    }
+  });
   await t.test('a fall in FX cannot turn a full old quote into a fictitious credit',async()=>{
    const id=await makeOrder(14,1000),r=await report(id,14000,900);await approve(r);await confirm(id,14000,900,'VES',r);
    assert.equal(Number((await state(id,900)).pending_usd),0);assert.equal(Number((await state(id,900)).overpaid_usd),0);
