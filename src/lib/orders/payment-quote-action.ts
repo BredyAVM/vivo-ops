@@ -21,8 +21,8 @@ export async function loadOrderPaymentQuoteAction(input: { orderId: number }) {
         return data?.rate_bs_per_usd == null ? null : Number(data.rate_bs_per_usd);
       },
       async readState(orderId, operationDate, activeRate) {
-        const { data, error } = await ctx.supabase.rpc('get_order_financial_state', {
-          p_order_id: orderId, p_operation_date: operationDate, p_active_bs_rate: activeRate,
+        const { data, error } = await ctx.supabase.rpc('get_orders_financial_state', {
+          p_order_ids: [orderId], p_operation_date: operationDate, p_active_bs_rate: activeRate,
         });
         if (error) throw new Error('No se pudo consultar el saldo financiero.');
         return ((Array.isArray(data) ? data : []) as PaymentQuoteState[])[0] ?? null;

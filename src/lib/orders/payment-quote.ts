@@ -21,7 +21,7 @@ export type OrderPaymentQuote = {
   pendingBs: number;
   exchangeRate: number;
   activeRate: number;
-  collectionMode: 'snapshot_quote' | 'post_delivery_usd' | 'native_usd';
+  collectionMode: 'snapshot_quote' | 'post_delivery_usd' | 'native_usd' | 'closed';
   generatedAt: string;
   operationDate: string;
   pendingReportsCount: number;
@@ -63,12 +63,15 @@ export function buildOrderPaymentQuote(input: {
   const { state, orderId, activeRate, now } = input;
   if (Number(state.order_id) !== orderId) throw new Error('La cotización no corresponde a esta orden.');
   if (!Number.isFinite(activeRate) || activeRate <= 0) throw new Error('No hay una tasa vigente válida.');
-  if (state.collection_mode !== 'snapshot_quote' && state.collection_mode !== 'post_delivery_usd' && state.collection_mode !== 'native_usd') {
+  if (state.collection_mode !== 'snapshot_quote' && state.collection_mode !== 'post_delivery_usd' && state.collection_mode !== 'native_usd' && state.collection_mode !== 'closed') {
     throw new Error('La orden requiere revisar su regla de cobranza antes de cotizar.');
   }
   // These are certified balances. Never rebuild Bs from the displayed, rounded USD balance.
   const pendingUsd = validAmount(state.pending_usd, 'saldo USD');
   const pendingBs = validAmount(state.pending_bs, 'saldo Bs');
+  if (state.collection_mode === 'closed' && (pendingUsd > 0 || pendingBs > 0)) {
+    throw new Error('La orden figura saldada con un importe pendiente. Solicita revisar el saldo.');
+  }
   const exchangeRate = state.collection_mode === 'snapshot_quote'
     ? validAmount(state.snapshot_rate_bs_per_usd, 'tasa del presupuesto') : activeRate;
   if (exchangeRate <= 0) throw new Error('La orden no conserva una tasa válida para cotizar.');

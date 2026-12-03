@@ -85,6 +85,14 @@ test('missing money, wrong order, unknown mode and stale date fail closed', () =
   }
 });
 
+test('a settled order shows zero and a closed state with positive debt is rejected', () => {
+  const paid = { ...state, collection_mode: 'closed', pending_usd: 0, pending_bs: 0 };
+  const build = (row: PaymentQuoteState) => buildOrderPaymentQuote({ orderId: 2934, state: row, activeRate: 860.2, now });
+  assert.match(build(paid).text, /Sin deuda pendiente/);
+  assert.throws(() => build({ ...paid, pending_bs: 1 }), /importe pendiente/);
+  assert.throws(() => build({ ...paid, pending_usd: 1 }), /importe pendiente/);
+});
+
 test('anonymous and unauthorized roles cannot read an order', async () => {
   for (const actor of [{ userId: '', roles: ['admin'] }, { userId: 'owner', roles: [] }, { userId: 'owner', roles: ['driver'] }]) {
     const { reader, calls } = setup();
@@ -129,6 +137,7 @@ test('every click reads fresh rate and debt, without a cache or a financial writ
   const action = readFileSync(new URL('../../src/lib/orders/payment-quote-action.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(action, /\.insert\(|\.update\(|\.delete\(|service_role|revalidatePath|sendPush/);
   assert.match(action, /requireAuthContext\(\)/);
+  assert.match(action, /rpc\('get_orders_financial_state',\s*\{\s*p_order_ids: \[orderId\]/);
   const component = readFileSync(new URL('../../src/components/orders/OrderPaymentQuoteButton.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(component, /useEffect|setInterval|fetch\(/);
   assert.match(component, /loadOrderPaymentQuoteAction\(\{ orderId \}\)/);

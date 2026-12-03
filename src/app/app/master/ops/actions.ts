@@ -950,8 +950,8 @@ export async function loadMasterOpsPaymentSuggestionAction(input: {
     const activeRate = Number.isFinite(activeRateValue) && activeRateValue > 0
       ? Number(activeRateValue.toFixed(4))
       : null;
-    const { data, error } = await supabase.rpc("get_order_financial_state", {
-      p_order_id: orderId,
+    const { data, error } = await supabase.rpc("get_orders_financial_state", {
+      p_order_ids: [orderId],
       p_operation_date: operationDate,
       p_active_bs_rate: activeRate,
     });

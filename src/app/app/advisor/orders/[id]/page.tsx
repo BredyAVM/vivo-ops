@@ -1010,15 +1010,15 @@ export default async function AdvisorOrderDetailPage({
 
   const activeBsRate = toSafeNumber(exchangeRateResult.data?.rate_bs_per_usd, 0);
   const { data: financialStateData, error: financialStateError } = await ctx.supabase.rpc(
-    'get_order_financial_state',
+    'get_orders_financial_state',
     {
-      p_order_id: orderId,
+      p_order_ids: [orderId],
       p_operation_date: null,
       p_active_bs_rate: activeBsRate > 0 ? activeBsRate : null,
     }
   );
   if (financialStateError) {
-    console.warn('get_order_financial_state skipped in advisor order detail', financialStateError.message);
+    console.warn('get_orders_financial_state skipped in advisor order detail', financialStateError.message);
   }
   const financialState = ((financialStateData ?? []) as RawOrderFinancialStateRow[])[0] ?? null;
 
