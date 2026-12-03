@@ -24,7 +24,7 @@ La receta actual puede producir una advertencia de revisión, pero no agregar, q
 ## Salvaguardas de Cocina
 
 - Resultado calculado una sola vez en el servidor, compartido por tarjeta, contador e impresión; no se serializa el catálogo completo al teléfono.
-- No se agrupan filas distintas de una orden. Se conservan selecciones y notas «Para:» de cada una.
+- Los packs y combos no se agrupan entre filas distintas. Se conservan selecciones y notas «Para:» de cada una. Excepción de visualización autorizada el 2026-12-03: hamburguesas individuales certificadas con preparación idéntica, según el contrato de comandas al final de este documento.
 - La indicación «iguales» y el detalle por presentación solo se muestran para composición fija confirmada o cuando los totales guardados corroboran íntegramente las notas antiguas por presentación.
 - Totales conjuntos de packs configurables no prueban reparto idéntico, aunque sus cantidades sean divisibles. Se solicita confirmar el armado cuando ese reparto no está registrado.
 - Discrepancias entre notas y composición, cantidades fuera del contrato, componentes desconocidos o anidados y datos insuficientes muestran revisión. El contador no presenta un total como confirmado y el ticket conserva la advertencia.
@@ -56,3 +56,19 @@ La prueba histórica es una reconstrucción con esas evidencias: la línea origi
 La corrección queda limitada a `src/lib/kitchen/order-presentation.ts`, sus pruebas y este contrato. No modifica inventario, catálogo, pedidos ni otros módulos. Incluso un snapshot incompleto o inválido solicita revisión sin rellenarse con la receta vigente.
 
 Pruebas de Cocina ampliadas a 32: caso 3752, ingredientes añadidos/retirados/renombrados, varias presentaciones, snapshots inválidos y renderizado de pantalla/ticket. Primero se comprobó que los nuevos casos fallaban con la implementación anterior; después pasaron con la corrección. Se conservan las regresiones de las órdenes 1828 y 2621.
+
+## Comandas de hamburguesas — 2026-12-03
+
+Alcance: presentación de Cocina, pantalla e impresión. No cambia pedidos, cantidades de venta, catálogo, inventario, ETA, acciones de Máster ni otros módulos.
+
+- Mostrar cantidad × nombre de la hamburguesa (Oklahoma, Big Tasty, Muérdeme, etc.), sin anteponer la marca Muérdeme. Debajo: presentación y acompañante guardados; SIN y EXTRA separados y siempre visibles. No existe botón «Ver ingredientes».
+- Solo una línea individual de cantidad 1, con quote y snapshot de preparación válidos, puede incorporarse al formato agrupado. La cantidad del grupo es el número de líneas guardadas: diez hamburguesas iguales se ven como 10 ×, sin multiplicar de nuevo su composición.
+- Agrupar dentro de una misma orden únicamente si coinciden producto, selección completa, revisiones guardadas de menú/receta, composición operativa, notas, nombre original y jugada. La identidad del certificado no impide agrupar preparaciones iguales, pero se conservan todos los identificadores de línea en la proyección. Nunca se escribe el grupo al pedido ni se usa para descontar inventario.
+- Las diferencias de tamaño, papas, extras, ingredientes retirados, observaciones «Para:», campaña o jugada mantienen grupos distintos. La edición de Máster recalcula la proyección al refrescar la orden con el flujo existente.
+- Cantidades de extras se indican por hamburguesa y, en grupos, también en total. Las papas se indican por hamburguesa. Una doble sigue siendo una hamburguesa, no dos.
+- El resumen de órdenes compuestas íntegramente por estas hamburguesas distingue hamburguesas y porciones de papas; no las mezcla en un contador de piezas. Órdenes mixtas mantienen el contador anterior.
+- Los nombres y cambios se leen del snapshot guardado, nunca se reconstruyen desde el catálogo vigente. La limpieza textual de «Extra de… · Extra», «Doble · 2 × … g» o cantidades de lonjas no altera la identidad usada para agrupar ni la composición.
+- Combos con posiciones internas, packs, datos incompletos, cantidades externas distintas de 1 y advertencias mantienen el desglose/revisión anterior. No se presume que un combo sean varias hamburguesas iguales.
+- Pruebas: menú real aprobado (cinco hamburguesas), diez iguales, 6/2/2, diferencias de acompañantes/cambios/notas/jugadas, actualización de Máster, receta histórica, certificados diferentes, advertencias y órdenes mixtas. Renderizado del JSX real valida pantalla e impresión y ausencia del botón de ingredientes. Se conservan las regresiones 1828, 2621, 3752 y 3913.
+
+Verificación local: 61 pruebas de Cocina y 21 de configuración/consumo (82 correctas); ESLint y `git diff --check` sin errores. JSX real inspeccionado en navegador local aislado a 320, 390 y 1280 px, sin peticiones a producción ni creación de órdenes. TypeScript completo tiene 135 diagnósticos del entorno/repositorio anterior; comparación contra HEAD en memoria: los mismos 135, cero introducidos. La prueba local no certifica el despliegue ni sustituye una revisión en el teléfono físico.

@@ -1,5 +1,6 @@
 import { getWhatsAppLineUnits } from '../orders/whatsapp-summary.ts';
 import { muerdemeKitchenPresentation } from './muerdeme-presentation.ts';
+import type { KitchenBurgerTicket } from './burger-ticket.ts';
 
 const HIDDEN_DETAIL_PREFIX = '@sel|';
 
@@ -37,6 +38,7 @@ export type KitchenPresentationDetailLine = {
 };
 
 export type KitchenItemPresentation = {
+  burgerTicket?: KitchenBurgerTicket;
   brand?: 'muerdeme';
   preparationSummary?: string;
   detailLines: KitchenPresentationDetailLine[];

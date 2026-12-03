@@ -1,5 +1,6 @@
 import { readMenuStockSnapshot } from '../brands/inventory-menu.ts';
 import { hasMenuOrderDetails, readMenuOrderQuote } from '../brands/order-menu.ts';
+import { savedBurgerTicket } from './burger-ticket.ts';
 import type { KitchenItemPresentation, KitchenPresentationItem, KitchenPresentationDetailLine } from './order-presentation';
 
 export function muerdemeKitchenPresentation(item: KitchenPresentationItem): KitchenItemPresentation | null {
@@ -19,7 +20,7 @@ export function muerdemeKitchenPresentation(item: KitchenPresentationItem): Kitc
     }
     const preparationSummary = [counts.burger ? `${counts.burger} hamburguesa${counts.burger===1?'':'s'}` : '',
       counts.fries ? `${counts.fries} ${counts.fries===1?'porción':'porciones'} de papas` : '',counts.drink ? `${counts.drink} bebida${counts.drink===1?'':'s'}` : ''].filter(Boolean).join(' · ');
-    return { brand:'muerdeme',preparationSummary,detailLines,hasCountedDetails:true,repeatsSameConfiguration:false,
+    return { brand:'muerdeme',burgerTicket:savedBurgerTicket(quote,snapshot,item.notes),preparationSummary,detailLines,hasCountedDetails:true,repeatsSameConfiguration:false,
       totalUnits:counts.burger+counts.fries+counts.drink,preparedUnits:counts.burger+counts.fries,quantityWarning:null,
       assemblyNote:'Cada hamburguesa conserva sus propios cambios. Los extras ya están incluidos en este desglose.' };
   } catch {

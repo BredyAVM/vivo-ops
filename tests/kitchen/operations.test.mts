@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import './take-order.test.mts';
+import { tenOklahomas, realBurger } from './burger-ticket.test.mts';
+import * as burgerTicket from '../../src/lib/kitchen/burger-ticket.ts';
 import {
   getKitchenShiftDateBounds,
   getKitchenDayRange,
@@ -404,6 +406,7 @@ test('the actual Kitchen JSX renders the same corrected quantities and review wa
     if (name === 'next/link') return { default: ({ children, href }: { children: string; href: string }) => createElement('a', { href }, children) };
     if (name === '@/lib/supabase/browser') return { createSupabaseBrowser: () => ({}) };
     if (name === '@/lib/kitchen/operations') return { kitchenOrderPriority };
+    if (name === '@/lib/kitchen/burger-ticket') return burgerTicket;
     if (name === './useKitchenLiveSync') return { useKitchenLiveSync: () => ({ connectionState: 'live', lastRealtimeEventAt: null, requestRefresh() {} }) };
     if (name === '../ModulePreference') return { ModulePreference: () => null };
     if (name.endsWith('/actions')) return {};
@@ -448,6 +451,22 @@ test('the actual Kitchen JSX renders the same corrected quantities and review wa
   order.items=[{id:123,qty:1,name:quote.title,crmPlayName:null,presentation:getKitchenItemPresentation({qty:1,name:quote.title,unitsPerService:0,notes:[...menuQuoteDetailLines(quote),MUERDEME_STOCK_PREFIX+JSON.stringify(stock)].join('\n')})}];
   const configured=render();assert.equal((configured.match(/2 hamburguesas · 2 porciones de papas · 1 bebida/g)??[]).length,2);
   assert.match(configured,/Sin Salsa/);assert.match(configured,/Extra: 1 Ensayo Tocineta/);assert.match(configured,/preparaciones/);assert.doesNotMatch(configured,/@muerdeme|USD 15|1 piezas en total/);
+  assert.equal(order.items[0].presentation.burgerTicket, undefined, 'real combo fixtures retain their per-slot assembly');
+  order.items = tenOklahomas();
+  const grouped = render();
+  assert.equal((grouped.match(/10 hamburguesas · 10 porciones de papas/g) ?? []).length, 2);
+  assert.equal((grouped.match(/>Oklahoma<\/strong>/g) ?? []).length, 6, 'three groups on screen and three on paper');
+  assert.equal((grouped.match(/>6 × <\/strong>/g) ?? []).length, 2);
+  assert.equal((grouped.match(/>2 × <\/strong>/g) ?? []).length, 4);
+  assert.equal((grouped.match(/SIN Queso americano/g) ?? []).length, 2);
+  assert.equal((grouped.match(/EXTRA tocineta/g) ?? []).length, 2);
+  assert.equal((grouped.match(/1 extra por hamburguesa · 2 extras en total/g) ?? []).length, 2);
+  assert.doesNotMatch(grouped, /Muérdeme · Oklahoma|Ver ingredientes|Extra: 1 Extra|presentaciones|@muerdeme/);
+  order.items = [realBurger(50, { name: 'Muérdeme', note: 'Para: Ana', play: 'Loyal septiembre 2026' }).item];
+  const named = render();
+  assert.equal((named.match(/>Muérdeme<\/strong>/g) ?? []).length, 2);
+  assert.equal((named.match(/Para: Ana/g) ?? []).length, 2);
+  assert.equal((named.match(/Loyal septiembre 2026/g) ?? []).length, 2);
 });
 
 test('Kitchen computes once per item on the server and shares it with screen, counter and ticket', () => {

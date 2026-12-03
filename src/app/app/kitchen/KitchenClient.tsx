@@ -9,6 +9,7 @@ import {
   type KitchenIncidentStatus,
 } from '@/lib/kitchen/operations';
 import { type KitchenItemPresentation } from '@/lib/kitchen/order-presentation';
+import { burgerExtraScope, groupKitchenTicketItems, kitchenBurgerOrderSummary, type KitchenTicketRow } from '@/lib/kitchen/burger-ticket';
 import { ModulePreference } from '../ModulePreference';
 import {
   useKitchenLiveSync,
@@ -28,6 +29,39 @@ export type KitchenOrderItem = {
   crmPlayName: string | null;
   presentation: KitchenItemPresentation;
 };
+
+function KitchenBurgerComanda({ row, print = false }: { row: KitchenTicketRow; print?: boolean }) {
+  const ticket = row.item.presentation.burgerTicket!;
+  const count = row.quantity;
+  const scope = count === 1 ? 'En esta hamburguesa' : `En las ${count} hamburguesas`;
+  return (
+    <div className={print ? 'kitchen-print-line' : 'rounded-lg border border-[#393945] bg-[#0B0B10] p-3'}>
+      <div className={print ? 'font-bold' : 'flex flex-wrap items-baseline gap-x-2.5'}>
+        <strong className={print ? '' : 'text-2xl font-black text-[#FEEF00]'}>{count} × </strong>
+        <strong className={print ? '' : 'break-words text-lg font-black text-[#F5F5F7]'}>{ticket.name}</strong>
+      </div>
+      <div className={print ? '' : 'mt-1 text-sm font-semibold text-[#D9D9E3]'}>{ticket.variant}</div>
+      <div className={print ? '' : 'mt-1 text-xs text-[#D9D9E3]'}>{ticket.accompaniment}</div>
+      {!ticket.removed.length && !ticket.extras.length && !ticket.notes.length ? (
+        <div className={print ? '' : 'mt-2 text-xs text-[#B7B7C2]'}>{count === 1 ? 'Sin cambios' : `Las ${count} sin cambios`}</div>
+      ) : null}
+      {ticket.removed.map((label, index) => (
+        <div key={`sin-${index}`} className={print ? '' : 'mt-2 rounded-md border-l-4 border-rose-300 bg-rose-400/15 px-2.5 py-2 text-sm text-rose-100'}>
+          <strong>SIN {label}</strong>
+          <div className={print ? '' : 'mt-0.5 text-xs'}>{scope}</div>
+        </div>
+      ))}
+      {ticket.extras.map((extra, index) => (
+        <div key={`extra-${index}`} className={print ? '' : 'mt-2 rounded-md border-l-4 border-amber-300 bg-amber-400/15 px-2.5 py-2 text-sm text-amber-100'}>
+          <strong>EXTRA {extra.label}</strong>
+          <div className={print ? '' : 'mt-0.5 text-xs'}>{burgerExtraScope(extra.quantity, count)}</div>
+        </div>
+      ))}
+      {ticket.notes.map((note, index) => <div key={`note-${index}`} className={print ? '' : 'mt-2 text-sm font-semibold text-[#F5F5F7]'}>{note}</div>)}
+      {row.item.crmPlayName ? <div className={print ? '' : 'mt-2 rounded-md border border-amber-400/40 bg-amber-400/10 p-2 text-xs text-amber-100'}><strong>Obsequio de jugada: </strong>{row.item.crmPlayName}</div> : null}
+    </div>
+  );
+}
 
 export type KitchenOrder = {
   id: number;
@@ -1124,6 +1158,8 @@ export default function KitchenClient({
               );
               const hasQuantityWarning = order.items.some(item => item.presentation.quantityWarning);
               const hasMuerdeme = order.items.some(item => item.presentation.brand === 'muerdeme');
+              const ticketRows = groupKitchenTicketItems(order.items);
+              const burgerSummary = kitchenBurgerOrderSummary(order.items);
               const elapsed =
                 order.status === 'confirmed'
                   ? elapsedMinutes(order.sentToKitchenAt || order.createdAt, currentTimeMs)
@@ -1164,8 +1200,13 @@ export default function KitchenClient({
                     <div>{order.clientName}</div>
                     <div>{order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'} · {scheduleLabel(order)}</div>
                     <div className="kitchen-print-divider" />
-                    {order.items.map((item) => {
+                    {burgerSummary ? <div>{burgerSummary}</div> : null}
+                    {ticketRows.map((row) => {
+                      const item = row.item;
                       const presentation = item.presentation;
+                      if (presentation.burgerTicket && !presentation.quantityWarning && item.qty === 1) {
+                        return <KitchenBurgerComanda key={`print-${item.id}`} row={row} print />;
+                      }
                       const printQuantity = presentation.hasCountedDetails
                         ? item.qty
                         : presentation.totalUnits;
@@ -1234,8 +1275,10 @@ export default function KitchenClient({
                       <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusTone(order.status)}`}>
                         {activeColumn.title}
                           </span>
-                      <div className="mt-1 text-2xl font-black text-[#F5F5F7]">{hasQuantityWarning ? 'Revisar' : formatQty(totalUnits)}</div>
-                      <div className="text-[10px] uppercase tracking-[0.12em] text-[#8A8A96]">{hasQuantityWarning ? 'cantidades' : hasMuerdeme ? 'preparaciones' : 'piezas'}</div>
+                      {!burgerSummary ? <>
+                        <div className="mt-1 text-2xl font-black text-[#F5F5F7]">{hasQuantityWarning ? 'Revisar' : formatQty(totalUnits)}</div>
+                        <div className="text-[10px] uppercase tracking-[0.12em] text-[#8A8A96]">{hasQuantityWarning ? 'cantidades' : hasMuerdeme ? 'preparaciones' : 'piezas'}</div>
+                      </> : null}
                       <button
                         type="button"
                         onClick={() => printKitchenOrder(order.id)}
@@ -1338,8 +1381,13 @@ export default function KitchenClient({
                   ) : null}
 
                         <div className="mt-2 space-y-1.5">
-                    {order.items.map((item) => {
+                    {burgerSummary ? <div className="mb-2 text-sm font-semibold text-[#D9D9E3]">{burgerSummary}</div> : null}
+                    {ticketRows.map((row) => {
+                      const item = row.item;
                       const presentation = item.presentation;
+                      if (presentation.burgerTicket && !presentation.quantityWarning && item.qty === 1) {
+                        return <KitchenBurgerComanda key={item.id} row={row} />;
+                      }
                       const detailLines = presentation.detailLines;
                       const hasComponentDetails = presentation.hasCountedDetails;
                       const itemUnits = hasComponentDetails ? 0 : presentation.totalUnits;
