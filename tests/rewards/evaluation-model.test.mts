@@ -99,3 +99,39 @@ test('missing seasonality disables strategic globally, no invented zeros or inco
  const broken=input();delete broken.strategic_metrics[0].prior_active;assert.throws(()=>evaluateAwards(broken),/Indicador inválido/);
  assert.equal(awardValue(null,'percent'),'Sin base');assert.equal(awardValue(1.1,'ratio'),'110%');
 });
+
+const launchInput = () => {
+ const d=balancedInput();d.period='2026-11-01';
+ d.execution!.launch_metrics_version='executor-launch-summary-v1';d.execution!.launch_timeliness_days=7;
+ d.execution!.counts[0].assigned=110;
+ d.execution!.launch_counts=[{advisor_id:'a',advisor_name:'A',play_id:27,assigned:110,launched:70,direct_launches:61,inferred_launches:9,timely_launches:48,timing_unknown:4}];
+ d.execution!.launch_volume=[{advisor_id:'a',proposal_clients:70}];return d;
+};
+test('60/25/15 reproduces the audited near-threshold case and never grants extra delivery or response points',()=>{
+ const d=launchInput(),rules=defaultAwardRules('2026-11');
+ assert.equal(rules.executorFormula,'launch-coverage-v1');assert.deepEqual(rules.deliveryTargets,{});
+ const result=evaluateAwards(d,rules),c=result.advisors[0].categories.executor;
+ assert.equal(result.executorAvailable,true);assert.deepEqual(c.indicators.map(i=>i.weight),[60,25,15]);
+ assert.equal(c.indicators[0].points,60*(70/110*100)/80);
+ assert.equal(c.indicators[1].points,25*70/80);assert.equal(c.indicators[2].points,15*48/70);
+ assert.equal(c.score.toFixed(2),'79.89');assert.equal(c.qualified,false);assert.equal(c.executorContext?.timingUnknown,4);
+ d.execution!.counts[0]={...d.execution!.counts[0],contact:0,response:0,proposal:0,delivered:0};
+ d.execution!.balanced_volume![0].delivered_clients=0;
+ assert.equal(evaluateAwards(d,rules).advisors[0].categories.executor.score,c.score);
+ d.execution!.launch_counts![0].timely_launches=49;
+ assert.equal(evaluateAwards(d,rules).advisors[0].categories.executor.qualified,true);
+});
+test('launch coverage is capped, unique volume remains gradual, sample gates apply and incomplete evidence fails closed',()=>{
+ const d=launchInput(),rules=defaultAwardRules('2026-11');const row=d.execution!.launch_counts![0];
+ Object.assign(row,{assigned:10,launched:10,direct_launches:10,inferred_launches:0,timely_launches:10,timing_unknown:0});
+ d.execution!.counts[0].assigned=10;d.execution!.launch_volume![0].proposal_clients=10;
+ let c=evaluateAwards(d,rules).advisors[0].categories.executor;
+ assert.equal(c.indicators[0].points,60);assert.equal(c.indicators[1].points,12.5);assert.equal(c.indicators[2].points,15);assert.equal(c.qualified,true);
+ Object.assign(row,{assigned:9,launched:9,direct_launches:9,timely_launches:9});d.execution!.counts[0].assigned=9;d.execution!.launch_volume![0].proposal_clients=9;
+ c=evaluateAwards(d,rules).advisors[0].categories.executor;assert.ok(c.score>80);assert.equal(c.qualified,false);
+ row.timing_unknown=1;assert.throws(()=>evaluateAwards(d,rules),/inconsistente/);row.timing_unknown=0;
+ d.execution!.launch_counts=[];assert.throws(()=>evaluateAwards(d,rules),/incompleto/);
+ assert.throws(()=>evaluateAwards(launchInput(),{...rules,executorTimelinessDays:5}),/resumen/);
+ delete d.execution!.launch_metrics_version;assert.throws(()=>evaluateAwards(d,rules),/resumen/);
+ for(const invalid of [{executorLaunchCoverageTargetPct:0},{executorLaunchVolumeReference:1.5},{executorTimelinessDays:32},{executorEvidenceMode:'recorded' as const}])assert.ok(validateAwardRules({...rules,...invalid}));
+});

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { compile,model,advisor,input,link } from './evaluation-render-fixture.mjs';
 const indicators=compile('../../src/components/rewards/AwardIndicators.tsx',{'@/lib/rewards/evaluation-model':model}).default;
 const page=(data,calls,error=null)=>compile('../../src/app/app/advisor/reconocimientos/page.tsx',{
- 'next/link':{default:link},'@/components/rewards/AwardIndicators':{default:indicators},'@/lib/rewards/evaluation-model':model,
+ 'next/link':{default:link},'@/components/rewards/AwardIndicators':{default:indicators},'@/components/rewards/ExecutorLaunchEvidence':{default:compile('../../src/components/rewards/ExecutorLaunchEvidence.tsx').default},'@/lib/rewards/evaluation-model':model,
  '@/lib/auth':{requireAuthContext:async()=>({user:{id:advisor},supabase:{rpc:async(name,args)=>{calls.push({name,args});return{data,error};}}})},
 }).default;
 test('advisor renders frozen own evidence, minimums, recommendations and separate reward issuance',async()=>{

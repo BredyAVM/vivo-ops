@@ -34,6 +34,7 @@ function pageWith(response,calls){return compile('../../src/app/app/admin/evalua
  'next/link':{default:link},
  '@/lib/auth':{requireAdminContext:async()=>({supabase:{from:()=>{const q={select(){return q;},eq(){return q;},order(){return q;},limit:async()=>({data:[],error:null}),maybeSingle:async()=>({data:null,error:null})};return q;},rpc:async(name,args)=>{calls.push({name,args});return response;}}})},
  '@/lib/rewards/evaluation-model':model,
+ '@/components/rewards/ExecutorLaunchEvidence':{default:compile('../../src/components/rewards/ExecutorLaunchEvidence.tsx').default},
  '@/lib/rewards/wallet-model':{UUID_PATTERN:/^[0-9a-f-]{36}$/},
  './AwardReviewControls':{default:controls},
 }).default;}
@@ -76,4 +77,18 @@ test('reformed UI shows evaluated versus recorded response, denominators, gradua
  const calls=[];const html=renderToStaticMarkup(await pageWith({data:d,error:null},calls)({searchParams:Promise.resolve({month:'2026-09',evaluate:'1',rules:JSON.stringify(rules),advisor,category:'executor'})}));
  for(const text of ['comparar trabajo','33 / 69','contactados','mitad de puntos','Clientes únicos: 66 con propuesta y 30 con entrega','no acredita respuesta','Simulación'])assert.ok(html.includes(text),text);
  assert.equal(calls[0].name,'admin_award_evaluation_preview_v3');assert.ok(!html.includes('Cerrar y publicar para los asesores'));
+});
+
+test('launch preview requests matching evidence, explains 60/25/15 and distinguishes missing proposal dates from lateness',async()=>{
+ const d=fixture();d.period='2026-11-01';d.rule_version='awards-v2';
+ const c={advisor_id:advisor,advisor_name:'Demo',play_id:18,assigned:110,contact:100,response:90,proposal:70,delivered:20};
+ d.execution={plays:[{id:18,name:'Aniversario',available_days:23}],counts:[c],volume:[{advisor_id:advisor,proposal_clients:70}],
+  launch_metrics_version:'executor-launch-summary-v1',launch_timeliness_days:7,
+  launch_counts:[{...c,launched:70,direct_launches:61,inferred_launches:9,timely_launches:48,timing_unknown:4}],launch_volume:[{advisor_id:advisor,proposal_clients:70}]};
+ d.executor_evidence=[{member_id:1,client_name:'Demo Client',play_id:18,excluded:false,direct_proposal:false,delivered:true,delivery_orders:[],launch_accredited:true,launch_timely:false,launch_timing_unknown:true,
+  launch_available_at:'2026-11-01T12:00:00Z',launch_deadline_at:'2026-11-08T12:00:00Z'}];
+ const calls=[],html=renderToStaticMarkup(await pageWith({data:d,error:null},calls)({searchParams:Promise.resolve({month:'2026-11',evaluate:'1',advisor,category:'executor'})}));
+ assert.equal(calls[0].name,'admin_award_evaluation_preview_v4');assert.equal(calls[0].args.p_timely_days,7);
+ for(const text of ['60 cobertura / 25 volumen / 15 oportunidad','70 / 110','61 + 9','48 / 70','79.89','Fecha de propuesta no acreditada','no demuestra que se enviara tarde','Clientes únicos','10 participaciones evaluables'])assert.ok(html.includes(text),text);
+ assert.ok(!html.includes('aria-label="Referencia de contacto"'));assert.ok(!html.includes('aria-label="Referencia de entrega para 30 días"'));
 });
