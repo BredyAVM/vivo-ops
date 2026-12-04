@@ -5,6 +5,9 @@ import { defaultMenuOrderSelection, quoteMenuOrder, menuQuoteDetailLines, type O
 import { buildMenuStockSnapshot, menuStockSignature, MUERDEME_STOCK_PREFIX } from '../../src/lib/brands/inventory-menu.ts';
 import { getKitchenItemPresentation } from '../../src/lib/kitchen/order-presentation.ts';
 import { groupKitchenTicketItems, kitchenBurgerOrderSummary, burgerExtraScope } from '../../src/lib/kitchen/burger-ticket.ts';
+import { compactMenuWhatsAppLines } from '../../src/lib/orders/muerdeme-whatsapp.ts';
+import { buildLiveOrderWhatsAppSummary } from '../../src/lib/orders/live-whatsapp-summary.ts';
+import { orderMenuGraph, ids } from '../brands/order-menu-fixtures.ts';
 
 export function realBurger(id: number, options: { name?: string; variant?: string; removed?: string[]; bacon?: boolean; note?: string; play?: string; tasting?: boolean } = {}) {
   const graph: OrderMenuGraph = { salesEnabled: true, entries: approvedMenu.map((entry, i) => ({
@@ -32,6 +35,53 @@ export function tenOklahomas() {
   return Array.from({ length: 10 }, (_, i) => realBurger(i + 1,
     i < 6 ? {} : i < 8 ? { removed: ['cheese'] } : { bacon: true }).item);
 }
+
+test('WhatsApp groups the same 6/2/2 preparations as Kitchen, prices each group and keeps VIVO lines', () => {
+  const burgers = Array.from({length: 10}, (_, i) => realBurger(i,
+    i < 6 ? {} : i < 8 ? {removed: ['cheese']} : {bacon: true}));
+  const result = buildLiveOrderWhatsAppSummary({
+    order: {id: 23, total_usd: 88.9, total_bs_snapshot: 80010, extra_fields: {pricing: {fx_rate: 900}}},
+    items: [...burgers.map(({input, quote}) => ({qty: 1, product_name_snapshot: quote.title,
+      notes: input.notes, line_total_usd: quote.unitUsd})),
+      {qty: 1, product_name_snapshot: 'Mini Tequeños', line_total_usd: 2, notes: ''}],
+    finance: {order_id: 23, pending_usd: 88.9, confirmed_paid_usd: 0, pending_reports_count: 0,
+      client_fund_used_usd: 0, total_usd: 88.9, total_bs: 80010},
+    calculated_at: '2026-12-04T12:00:00Z',
+  });
+  assert.match(result, /6 Oklahoma doble \(2 × 100 g\), con papas \(120 g\): \$50\.94/);
+  assert.match(result, /2 Oklahoma doble[^\n]+\$16\.98\n    - Sin Queso americano/);
+  assert.match(result, /2 Oklahoma doble[^\n]+\$18\.98\n    - Extra por hamburguesa: tocineta/);
+  assert.match(result, /1 Mini Tequeños: \$2\.00/);
+  assert.match(result, /\*TOTAL USD:\* \$88\.90/);
+  assert.doesNotMatch(result, /@muerdeme|recipeRevisions|Incluye:|Extra de tocineta|Muérdeme · Oklahoma/);
+});
+
+test('the saved quote and the kitchen ticket give the same tasting, sides, removals, notes and extras', () => {
+  const { input, quote } = realBurger(1, { name: 'Muérdeme', bacon: true, tasting: true, removed: ['cheese'], note: 'Para Ana' });
+  const base = { text: 'original', qty: 1, totalUsd: 1 };
+  const draft = { ...base, detailLines: [...menuQuoteDetailLines(quote), 'Para Ana'] };
+  const live = { ...base, detailLines: input.notes.split('\n') };
+  assert.deepEqual(compactMenuWhatsAppLines([live]), compactMenuWhatsAppLines([draft]));
+  const [row] = compactMenuWhatsAppLines([live]);
+  assert.equal(row.text, '- 1 Muérdeme doble (2 × 100 g), con papas (120 g) · Degustación: $1.00');
+  assert.deepEqual(row.detailLines, ['Sin Queso americano', 'Extra: tocineta', 'Para Ana']);
+  assert.equal(compactMenuWhatsAppLines([live, { ...live, totalUsd: 0 }]).length, 2);
+  assert.equal(compactMenuWhatsAppLines([live, {...live, detailLines: [...live.detailLines, 'Para Luis']}]).length, 2);
+});
+
+test('a combo keeps each change with its own burger and the beverage inside the combo price', () => {
+  const graph = orderMenuGraph();
+  const entry = graph.entries.find(e => e.entryId === ids.combo)!;
+  const selection = defaultMenuOrderSelection(entry);
+  selection.slots[0].removed = ['sauce'];
+  selection.slots[1].extras = [{entryId: ids.extra, variantKey: 'standard', quantity: 2}];
+  const quote = quoteMenuOrder(graph, selection);
+  const [row] = compactMenuWhatsAppLines([{text: 'combo', qty: 1, totalUsd: quote.unitUsd, detailLines: menuQuoteDetailLines(quote)}]);
+  assert.match(row.detailLines![0], /Hamburguesas 1: .* · Sin /);
+  assert.match(row.detailLines![1], /Hamburguesas 2: .* · Extra: 2 × /);
+  assert.ok(row.detailLines!.some(line => line.includes('Bebida 1:')));
+  assert.match(row.text, /\$16\.50$/);
+});
 
 test('approved 10 Oklahoma become 6 / 2 without cheese / 2 with bacon without multiplying saved quantities', () => {
   const items = tenOklahomas();

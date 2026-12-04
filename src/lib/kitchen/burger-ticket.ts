@@ -23,6 +23,20 @@ function stable(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+export function burgerExtra(raw: string): KitchenBurgerTicket['extras'][number] {
+  const match = raw.match(/^(\d+) (.+)$/);
+  if (!match || Number(match[1]) < 1) return { label: raw, quantity: null };
+  return { quantity: Number(match[1]), label: match[2].replace(/^Extra de\s+/i, '').replace(/ · Extra$/i, '') };
+}
+
+export function burgerRemoval(label: string) {
+  return label.replace(/ · \d+ lonjas?$/i, '');
+}
+
+export function withoutIncludedFries(label: string) {
+  return label.replace(/\s*\+ papas\s+[^+]+$/i, '').trim();
+}
+
 export function savedBurgerTicket(quote: MenuOrderQuote, snapshot: MenuStockSnapshot, notes: string | null): KitchenBurgerTicket | undefined {
   // Single configured burgers only. Combos and uncertain receipts keep their
   // existing per-slot presentation; do not flatten their assembly relationships.
@@ -34,18 +48,13 @@ export function savedBurgerTicket(quote: MenuOrderQuote, snapshot: MenuStockSnap
   const name = burger.label.slice(0, separator);
   const savedVariant = burger.label.slice(separator + 3);
   if (/\+ papas\b/i.test(savedVariant) && !sides.length) return;
-  const variant = savedVariant.replace(/\s*\+ papas\s+[^+]+$/i, '').trim()
+  const variant = withoutIncludedFries(savedVariant)
     .replace(/^Doble · 2 × (\d+(?:[.,]\d+)?) g$/, 'Doble · 2 carnes de $1 g cada una');
   if (!variant) return;
   const generated = new Set(quote.detailLines.map(line => line.trim()));
   const freeNotes = String(notes ?? '').split('\n').map(line => line.trim()).filter(line => line
     && !/^@(sel|prep|event|crm|muerdeme(?:-stock)?)\|/i.test(line) && !generated.has(line));
   const notices = [...quote.detailLines.filter(line => /^Obsequio de campaña:/i.test(line)), ...freeNotes];
-  const extras = burger.extras.map(raw => {
-    const match = raw.match(/^(\d+) (.+)$/);
-    if (!match || Number(match[1]) < 1) return { label: raw, quantity: null };
-    return { quantity: Number(match[1]), label: match[2].replace(/^Extra de\s+/i, '').replace(/ · Extra$/i, '') };
-  });
   return {
     identity: stable({ productId: quote.productId, selection: { ...quote.selection,
       removed: [...quote.selection.removed].sort(),
@@ -59,7 +68,7 @@ export function savedBurgerTicket(quote: MenuOrderQuote, snapshot: MenuStockSnap
       return `Con papas · ${s.quantity === 1 ? '' : `${s.quantity} porciones de `}${label} por hamburguesa`;
     }).join(' · ') : 'Sin papas',
     fries: sides.reduce((sum, s) => sum + s.quantity, 0),
-    removed: burger.removed.map(label => label.replace(/ · \d+ lonjas?$/i, '')), extras, notes: notices,
+    removed: burger.removed.map(burgerRemoval), extras: burger.extras.map(burgerExtra), notes: notices,
   };
 }
 

@@ -1,6 +1,7 @@
 import { deliveryLineLabel } from '../domain/delivery-tariffs.ts';
 import { getOrderMoneySnapshot } from './order-money.ts';
 import { getPaymentMethodLabel } from './order-labels.ts';
+import { compactMenuWhatsAppLines } from './muerdeme-whatsapp.ts';
 import {
   buildWhatsAppOrderSummaryText, cleanWhatsAppUnitsFromName, formatWhatsAppDateVE,
   formatWhatsAppItemPrice, formatWhatsAppQuantity, formatWhatsAppTimeAmPm, getWhatsAppLineUnits,
@@ -47,7 +48,7 @@ export function buildLiveOrderWhatsAppSummary(value: unknown) {
     title: 'Resumen de Pedido', orderLabel: text(order.id), advisorName: text(snapshot.advisor_name),
     clientName: text(client.full_name), clientPhone: text(client.phone),
     receiverName: text(receiver.name) || text(order.receiver_name), receiverPhone: text(receiver.phone) || text(order.receiver_phone),
-    lines: snapshot.items.map((raw) => {
+    lines: compactMenuWhatsAppLines(snapshot.items.map((raw) => {
       const item = record(raw);
       const name = text(item.product_name_snapshot);
       const qty = number(item.qty, 'la cantidad');
@@ -55,12 +56,13 @@ export function buildLiveOrderWhatsAppSummary(value: unknown) {
       const prefix = item.product_type === 'service' ? 'Serv. ' : '';
       const label = units ? `${prefix}${cleanWhatsAppUnitsFromName(name)} (${formatWhatsAppQuantity(units)} und)` : name;
       return {
+        qty, totalUsd: item.line_total_usd as number,
         text: `- ${deliveryLineLabel(name, text(item.sku_snapshot), qty) ?? `${formatWhatsAppQuantity(qty)} ${label}`}: ${formatWhatsAppItemPrice(qty, item.line_total_usd as number)}`,
         detailLines: text(item.notes).split(/\r?\n/).map(line => line.trim()).filter(Boolean),
         priority: {productType: text(item.product_type), productName: name, inventoryGroup: text(item.inventory_group),
           internalRiderPayUsd: Number(item.internal_rider_pay_usd || 0)},
       };
-    }),
+    })),
     price: {...pricing, totalUsd: number(finance.total_usd, 'el total USD'), totalBs: number(finance.total_bs, 'el total Bs')},
     exchangeRate: pricing.fxRate, calculatedAt: text(snapshot.calculated_at),
     fulfillment: order.fulfillment === 'delivery' ? 'delivery' : 'pickup',

@@ -7,6 +7,7 @@ import { countsTowardCrmMinimum, dailyBenefitConflict, isDeliveryProduct } from 
 import { type FormEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { hasMenuOrderDetails, menuQuoteDetailLines, readMenuOrderQuote, type MenuOrderQuote } from '@/lib/brands/order-menu';
+import { compactMenuWhatsAppLines } from '@/lib/orders/muerdeme-whatsapp';
 import { refreshMuerdemeOrderLines } from '@/lib/brands/order-menu-actions';
 const OrderProductCatalog = dynamic(() => import('@/components/orders/OrderProductCatalog'));
 import ProductConfigurationDialog from '@/components/orders/ProductConfigurationDialog';
@@ -3840,16 +3841,17 @@ export default function AdvisorOrderComposer({
       clientPhone,
       receiverName,
       receiverPhone,
-      lines: displayDraftItems.map(({ item,index }) => ({
+      lines: compactMenuWhatsAppLines(displayDraftItems.map(({ item,index }) => ({
+        qty: item.qty, totalUsd: item.reward ? null : item.line_total_usd,
         text: item.reward ? `${item.qty} ${item.product_name_snapshot}: ${formatBsWhatsApp(draftItemSnapshots[index].lineBs)}` : formatDraftItemWhatsAppLine(item),
-        detailLines: getVisibleDetailLines(item.editable_detail_lines),
+        detailLines: hasMenuOrderDetails(item.editable_detail_lines) ? item.editable_detail_lines : getVisibleDetailLines(item.editable_detail_lines),
         priority: {
           productType: item.product_type,
           productName: item.product_name_snapshot,
           inventoryGroup: productById.get(item.product_id)?.inventory_group,
           internalRiderPayUsd: Number(productById.get(item.product_id)?.internal_rider_pay_usd || 0),
         },
-      })),
+      }))),
       price: {
         subtotalBs: draftSubtotalBs,
         subtotalUsd: draftTotalUsd,
