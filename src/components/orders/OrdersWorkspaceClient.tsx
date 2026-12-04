@@ -79,10 +79,10 @@ import {
   reapproveQueuedOrderAction,
   rejectPaymentReportAction,
   returnFromKitchenToQueueAction,
-  returnToCreatedAction,
   sendToKitchenAction,
   readKitchenDispatchAction,
 } from "@/app/app/master/dashboard/actions";
+import { returnMasterOpsOrderToAdvisorAction } from "@/app/app/master/ops/return-to-advisor-actions";
 import {
   MASTER_ORDER_DETAIL_TABS,
   MasterOrderDetailBody,
@@ -4532,7 +4532,7 @@ export default function OrdersWorkspaceClient({
           notes,
         });
       } else if (action === "return-created") {
-        result = await returnToCreatedAction({
+        result = await returnMasterOpsOrderToAdvisorAction({
           orderId: order.id,
           reason: payload.reason ?? "",
           recalculatePricing: Boolean(payload.recalculatePricing),

@@ -9,7 +9,8 @@ import { readMenuStockSnapshot } from '../../src/lib/brands/inventory-menu.ts';
 import { approvedMenu, approvedUntrackedRecipe } from '../../scripts/data/muerdeme-menu-20261202.ts';
 import { verifyTastingCampaign } from './tasting-postgres-checks.ts';
 
-const read = (p: string) => readFileSync(p, 'utf8');
+// PostgreSQL function checksums use the migration's canonical LF source.
+const read = (p: string) => readFileSync(p, 'utf8').replaceAll('\r\n', '\n');
 const migration = 'supabase/migrations/20261102143805_counter_muerdeme_configured_sales_v1.sql';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 function extract(sql: string, name: string, delimiter = '$function$;') {

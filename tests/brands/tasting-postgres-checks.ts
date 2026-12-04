@@ -7,6 +7,7 @@ import { decodeOrderMenuGraph, defaultMenuOrderSelection, menuQuoteDetailLines, 
 import { readTastingBalances } from '../../src/lib/brands/tasting.ts';
 import { readMenuStockSnapshot } from '../../src/lib/brands/inventory-menu.ts';
 import { repeatMenuQuote } from '../../src/lib/brands/order-menu-repeat.ts';
+import { verifyMasterReturnToAdvisor } from '../master-ops/return-to-advisor-postgres-checks.ts';
 
 export async function verifyTastingCampaign(db: PGlite, t: TestContext, entries: { entryId: string; document: MenuDocument }[]) {
   const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -111,6 +112,7 @@ export async function verifyTastingCampaign(db: PGlite, t: TestContext, entries:
     assert.equal(Number(lines.line_total_usd), 2); assert.deepEqual(readMenuStockSnapshot(lines.notes)!.lines, []);
     assert.equal(await one('select app_private.muerdeme_order_has_burger_v1($1)as v', [orders[0]]), false);
   });
+  await verifyMasterReturnToAdvisor(db, t, orders[1]);
   await t.test('cancellation releases; reopening reserves again; delivered gifts never restore a used allowance', async () => {
     await auth(4);
     await db.query("update public.orders set status='cancelled' where id=$1", [orders[0]]);

@@ -48,7 +48,8 @@ export function canStartMasterOpsDelivery(order: MasterOpsOperationalOrder) {
 }
 
 export function canReturnMasterOpsOrderToAdvisor(order: MasterOpsOperationalOrder) {
-  return canReturnOrderToAdvisor(order) && !(order.status === "created" && order.returnedToAdvisor);
+  return canReturnOrderToAdvisor(order) && canEditMasterOpsOrder(order) &&
+    !(order.status === "created" && order.returnedToAdvisor);
 }
 
 export function canEditMasterOpsOrder(order: Pick<MasterOpsOperationalOrder, "status">) {

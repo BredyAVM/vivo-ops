@@ -18,6 +18,9 @@ El resumen muestra disponibles, reservadas, entregadas y los últimos diez regis
 
 - Cancelar o retirar una degustación antes de la entrega libera su cupo. Reabrir el pedido debe reservarlo nuevamente; no permite superar cinco.
 - Editar o reconstruir las partidas no duplica el uso. Una degustación entregada conserva su consumo aunque después se cancele el pedido; no puede borrarse para recuperar el cupo.
+- Devolver al asesor desde Máster Ops no es cancelar: una degustación no entregada
+  conserva exactamente la misma reserva, partida y cupo, también al cambiar la
+  fecha y volver a aprobar. El cupo no se libera ni se consume otra vez.
 - Repetir un pedido conserva la configuración de la hamburguesa, pero quita el beneficio y cotiza el precio normal. Aplicar otro obsequio requiere seleccionarlo explícitamente.
 - La degustación, incluso con extras pagados, no genera estímulo Muérdeme ni consume la condición de primera compra pagada. Una hamburguesa pagada adicional en el mismo pedido sigue siendo elegible con las reglas habituales: actualmente USD 0,30 primera compra válida o USD 0,20 recurrente, una vez por pedido entregado y cobrado.
 - No se modifican saldos de premios, comisiones VIVO, pagos ni inventario. Muérdeme continúa sin descuento físico de insumos.
@@ -33,6 +36,48 @@ La selección incorpora opcionalmente `tastingAdvisorId`. Tanto cliente como ser
 Durante la prueba se detectó que el trigger ordinario de precios reemplazaba el importe de una hamburguesa configurada por el precio cero de su adaptador interno fuera de counter. Se excluye esa rama para configuraciones Muérdeme, conservando el guardián canónico posterior que verifica identidad, composición y precio. La migración exige que ese guardián esté activo y que la función previa coincida con la implementación auditada.
 
 Migraciones: `20261202173510_muerdeme_tasting_campaign_v1.sql` y `20261202174825_muerdeme_tasting_private_access_v1.sql`.
+
+### Devolución autenticada desde Máster Ops — 2026-12-04
+
+- La auditoría de la 4462 encontró dos rechazos del guardián de degustaciones:
+  `Requiere una sesión activa`. La devolución heredada usaba `service_role` y
+  perdía `auth.uid()`; no era una prohibición de modificar hamburguesas ni una
+  falta de autoridad del Máster.
+- Máster Ops y su espacio compartido de órdenes usan
+  `returnMasterOpsOrderToAdvisorAction` y el comando nuevo
+  `master_ops_return_to_advisor_v1`. Se utiliza la sesión real, `SECURITY INVOKER`,
+  RLS existente, perfil activo y rol Máster/Admin. No se amplían permisos de
+  asesor/counter ni se desactiva el guardián de degustaciones.
+- El comando bloquea la orden y guarda juntos el regreso a `created`, el motivo,
+  la limpieza del ciclo de cocina, el evento y los destinatarios de la bandeja.
+  El aviso al asesor se transporta después del guardado; un fallo de push no
+  convierte una devolución confirmada en un supuesto rechazo. Un reintento de
+  una orden ya devuelta no crea otro evento ni otro aviso.
+- Solo se devuelven órdenes anteriores a la salida física: `created`, `queued`,
+  `confirmed`, `in_kitchen` y `ready`. No se reabren cancelaciones, entregas ni
+  órdenes en camino mediante el editor ordinario del asesor.
+- La fecha se cambia posteriormente en el editor autorizado del asesor. La
+  devolución no toca partidas, certificados, importes, pagos ni fondos. Pedir
+  recálculo sigue siendo explícito: solo guarda la solicitud, no recalcula aquí.
+- Migración aditiva:
+  `20261204150707_master_ops_return_to_advisor_session.sql`. No reemplaza
+  funciones antiguas ni modifica `/app/master/dashboard`. La 4462 cancelada no
+  se reabre ni se usa para pruebas de escritura.
+- Pruebas: `tests/master-ops/return-to-advisor.test.mts` y
+  `return-to-advisor-postgres-checks.ts`, integradas en el escenario PostgreSQL
+  de `tests/brands/counter-menu-postgres.test.mts` con los cinco cupos ocupados.
+  Cubren sesión solo Máster, administrador, cola/cocina/lista, cambio de fecha
+  por el asesor y nueva aprobación, reserva idéntica, reintento sin duplicados,
+  rollback por fallo de historial y rechazo de roles/estados no autorizados.
+- Verificación de publicación: migración aplicada, función invocadora con
+  `search_path` vacío y ejecución denegada a `anon`/`service_role`; sin cambios
+  en los siete avisos de seguridad previos. Los checksums de cabecera, partidas,
+  cupo y guardián de la 4462 permanecieron idénticos. No se hicieron devoluciones
+  reales para probar el cambio. Compilación de producción con Webpack y revisión
+  de estilo correctas; 82 pruebas de comando/campaña, espacio de órdenes y
+  eficiencia de lectura. La compilación con Webpack evita una limitación local
+  de Turbopack con el enlace compartido de dependencias de este checkout; no
+  cambia la configuración de compilación publicada.
 
 ## Verificación
 
