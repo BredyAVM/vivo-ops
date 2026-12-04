@@ -1,4 +1,5 @@
 import { sortOrderItemsByPriority, type OrderItemPriorityInput } from './order-item-priority.ts';
+import { normalizePhone } from '../phone/normalize-phone.ts';
 
 export type WhatsAppSummaryLine = {
   text: string;
@@ -68,6 +69,12 @@ function clean(value: string | null | undefined) {
 
 function hasText(value: string | null | undefined) {
   return clean(value).length > 0;
+}
+
+function contactPhoneKey(value: string | null | undefined) {
+  const phone = clean(value);
+  // Keep extensions, notes and alternate numbers distinct from a single phone.
+  return /^[+\d().\s-]+$/.test(phone) ? normalizePhone(phone) || phone : phone;
 }
 
 export function sanitizeWhatsAppCustomerNote(value: string | null | undefined) {
@@ -328,8 +335,14 @@ export function buildWhatsAppOrderSummaryText(input: WhatsAppOrderSummaryInput) 
   if (hasText(input.advisorName)) parts.push(`*Asesor:* ${clean(input.advisorName)}`);
   parts.push(`*Cliente:* ${clean(input.clientName) || 'Cliente'}`);
   pushField(parts, 'Telefono', input.clientPhone);
-  pushField(parts, 'Recibe', input.receiverName);
-  pushField(parts, 'Telefono recibe', input.receiverPhone);
+  const clientName = clean(input.clientName).replace(/\s+/g, ' ');
+  const receiverName = clean(input.receiverName).replace(/\s+/g, ' ');
+  if (receiverName.localeCompare(clientName, 'es', { sensitivity: 'base' }) !== 0) {
+    pushField(parts, 'Recibe', input.receiverName);
+  }
+  if (contactPhoneKey(input.receiverPhone) !== contactPhoneKey(input.clientPhone)) {
+    pushField(parts, 'Telefono recibe', input.receiverPhone);
+  }
 
   parts.push('');
   parts.push('*Pedido:*');

@@ -28,6 +28,29 @@ test("preserves customer-facing order notes", () => {
   );
 });
 
+test('order and budget headers show only the recipient details that differ from the client', () => {
+  for (const title of ['Resumen de Pedido', 'Presupuesto']) {
+    const recipientLines = (receiverName: string, receiverPhone: string, clientPhone = '0412-1234567') => {
+      const message = buildWhatsAppOrderSummaryText({
+        title, clientName: 'María Pérez', clientPhone, receiverName, receiverPhone,
+        fulfillment: 'pickup', deliveryText: '', lines: [], price: {totalUsd: 0, totalBs: 0},
+      });
+      assert.ok(message.includes('*Cliente:* María Pérez'));
+      if (clientPhone) assert.ok(message.includes('*Telefono:* ' + clientPhone));
+      return message.split('\n').filter(line => /^\*(Recibe|Telefono recibe):\*/.test(line));
+    };
+    assert.deepEqual(recipientLines(' MARIA   PÉREZ ', '+58 (412) 1234567'), []);
+    assert.deepEqual(recipientLines('María Pérez', '04XX-XXX-1234', '04XX-XXX-1234'), []);
+    assert.deepEqual(recipientLines('Ana Pérez', '00584121234567'), ['*Recibe:* Ana Pérez']);
+    assert.deepEqual(recipientLines('María Pérez', '0412-1234568'), ['*Telefono recibe:* 0412-1234568']);
+    assert.deepEqual(recipientLines('Ana Pérez', '0412-1234568'), ['*Recibe:* Ana Pérez', '*Telefono recibe:* 0412-1234568']);
+    assert.deepEqual(recipientLines('', '0412-1234567', ''), ['*Telefono recibe:* 0412-1234567']);
+    assert.deepEqual(recipientLines('', ''), []);
+    assert.deepEqual(recipientLines('', '0412-1234567 ext. 10'), ['*Telefono recibe:* 0412-1234567 ext. 10']);
+    assert.deepEqual(recipientLines('Pena', 'otro', 'pendiente'), ['*Recibe:* Pena', '*Telefono recibe:* otro']);
+  }
+});
+
 test('WhatsApp sorts the same groups and keeps combo details under their parent', () => {
   const text = buildWhatsAppOrderSummaryText({
     clientName: 'Cliente',
