@@ -4862,6 +4862,7 @@ export default function OrdersWorkspaceClient({
                 </div>
 
                 <div className={isAdminSurface ? "flex min-w-0 flex-wrap items-center gap-2 lg:col-span-2 lg:row-start-2" : "contents xl:flex xl:min-w-0 xl:items-center xl:gap-2.5 xl:overflow-x-auto"}>
+                  {!isAdminSurface ? <ContextLink href="/app/master/ops/clients" prefetch={false} className="shrink-0 rounded-2xl border border-[#30303C] px-3 py-2 text-xs font-semibold">Clientes</ContextLink> : null}
                   <ContextLink href="/app/events/ongoing" prefetch={false} className="shrink-0 rounded-2xl border border-[#30303C] px-3 py-2 text-xs font-semibold">Eventos</ContextLink>
                   {inventoryNavigation ?? <OrdersWorkspaceInventoryLinks surface={surface} summary={null} />}
 

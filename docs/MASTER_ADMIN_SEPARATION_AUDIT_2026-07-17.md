@@ -90,6 +90,12 @@ No debe cargar ni mostrar cuentas, usuarios, catalogo completo, inventario, comi
 
 ## Administracion
 
+Actualización autorizada 2026-12-04: la consulta y corrección de contacto sí se
+ofrecen bajo demanda en `/app/master/ops/clients` (nombre, teléfono y notas).
+Esta excepción operativa no traslada el gestor administrativo de clientes/CRM:
+clasificación, asignación, fondos y demás configuración permanecen separados.
+Contrato en `docs/OPERATIONAL_SEARCH_CONTRACT_2026-09-21.md`.
+
 Esto debe salir del master operativo y quedarse en la consola de administracion.
 
 Por ahora puede seguir viviendo en `/app/master/dashboard`, porque ya esta en produccion y el administrador la usa. A futuro se puede mover o duplicar hacia `/app/admin/dashboard`.

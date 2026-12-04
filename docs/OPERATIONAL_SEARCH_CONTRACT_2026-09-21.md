@@ -15,6 +15,45 @@
 
 ## Implementación
 
+### Clientes del Máster y corrección de contacto (2026-12-04)
+
+- `/app/master/ops/clients` se abre desde `Clientes` en la cabecera de Máster
+  Ops, sin precarga del directorio ni cambios en Dashboard. La búsqueda usa el
+  mismo `searchClientSummaries` / `search_clients_unaccent`, hasta 20 fichas por
+  consulta explícita; seleccionar una carga solo sus siete campos de contacto.
+- El Máster/Admin puede corregir nombre, teléfono principal y notas. El teléfono
+  usa `normalizePhoneDetailed`; formatos nacionales e internacionales se guardan
+  canónicamente. Un valor inválido no se transforma silenciosamente en vacío;
+  dejarlo vacío es la eliminación explícita del teléfono.
+- `master_update_client_contact_v1` es un comando `SECURITY INVOKER`, con sesión
+  activa, perfil activo y rol Máster/Admin. No usa `service_role`, no cambia RLS
+  ni concede nuevas funciones al asesor/counter. Relee bajo bloqueo y comprueba
+  `updated_at`: una edición antigua no pisa cambios simultáneos.
+- La detección de teléfono ocupado usa `search_phone_digits` en igualdad, incluso
+  si la otra ficha conserva formato nacional, espacios o guiones. Serializa por
+  teléfono y mantiene las restricciones únicas existentes; no fusiona clientes.
+- Solo se escriben `full_name`, `phone`, `notes` y un historial acotado de las
+  últimas 20 correcciones en `clients.extra_fields.contact_changes_v1` (actor,
+  fecha y antes/después). `updated_at` conserva su trigger canónico. No se crean
+  tablas, otra cartera o un saldo paralelo.
+- No se cambian clasificación, asignación de asesor, estado activo, fondos,
+  facturación, CRM, pedidos ni snapshots de documentos. Los lectores que muestran
+  el contacto actual del cliente verán la corrección; no se reescribe la orden.
+- El regreso a Operación conserva la fecha mediante los helpers de navegación
+  existentes. Las búsquedas, selección y recarga conservan ese contexto. En móvil,
+  seleccionar un resultado lleva al apartado de la ficha mediante su ancla.
+- Migración: `20261204155207_master_ops_client_contact.sql`. Pruebas aisladas:
+  `tests/master-ops/client-contact.test.mts`, `client-contact-db.mjs` y
+  `client-contact-browser.mjs`. No se modifican clientes comerciales para probar.
+- Verificación: 60 pruebas de contacto, espacio de órdenes y eficiencia de
+  lectura; navegador aislado con la página/editor reales a 390 y 1366 px,
+  rechazo de duplicado y guardado sin errores ni desbordamientos. Compilación de
+  producción con Webpack y revisión de estilo correctas. Migración aplicada,
+  `search_path` vacío y ejecución denegada a `anon`/`service_role`; los siete
+  avisos de seguridad previos no cambian. Las pruebas de escritura son sintéticas,
+  no correcciones de clientes reales. Las guías de React orientaron la carga
+  bajo demanda, los campos accesibles y el aislamiento de la acción autenticada.
+
 ### Saldo en resultados de Máster Ops / Administración (2026-11-19)
 
 El workspace operativo añade estado de pago e importe pendiente a cada resultado,
