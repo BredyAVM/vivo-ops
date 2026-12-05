@@ -6,7 +6,7 @@ import { allocateCoupon } from '@/lib/crm/coupon';
 import CouponSelector from '@/components/crm/CouponSelector';
 import { countsTowardCrmMinimum, dailyBenefitConflict, isDeliveryProduct } from "@/lib/crm/benefit-eligibility";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { parseDecimalInput } from "@/lib/number-input";
 import ClientCompanyProfiles from '@/components/clients/ClientCompanyProfiles';
 import CrmOrderMinimumPanel from "./CrmOrderMinimumPanel";
@@ -368,6 +368,8 @@ export default function MasterOpsOrderEditor({
   const [crmError, setCrmError] = useState<string | null>(null);
   const [crmReload, setCrmReload] = useState(0);
   const productQtyRef = useRef<HTMLInputElement | null>(null);
+  const deliveryAddressRef = useRef<HTMLTextAreaElement>(null);
+  const deliveryAddressHintId = useId();
   const deliveryAddressTouched = useRef(false);
   const savedClientAddresses = clientDeliveryAddresses(form?.client?.recentAddresses);
 
@@ -691,6 +693,7 @@ export default function MasterOpsOrderEditor({
     }
   }, [intent, isAdmin, hasLoadedForm, loading]);
   const canSave = Boolean(form) && validationIssues.length === 0;
+  const addressIssue = validationIssues.find(issue => issue.code === "delivery_address");
   const requiredPaymentCurrency = getPaymentReportCurrency(form?.paymentMethod);
 
   function patchForm(patch: Partial<MasterOpsEditOrder>) {
@@ -1679,16 +1682,21 @@ export default function MasterOpsOrderEditor({
                               </div>
                             </div>
                           ) : null}
-                          <Field label="Direccion" className="sm:col-span-2">
+                          <Field label="Dirección de entrega (obligatoria)" className="sm:col-span-2">
                             <textarea
-                              className={`${fieldClass()} min-h-[74px]`}
+                              ref={deliveryAddressRef}
+                              aria-required="true"
+                              aria-invalid={Boolean(addressIssue)}
+                              aria-describedby={addressIssue ? deliveryAddressHintId : undefined}
+                              className={`${fieldClass()} min-h-[74px] aria-invalid:border-orange-400`}
                               value={form.deliveryAddress}
                               onChange={(event) => {
                                 deliveryAddressTouched.current = true;
                                 patchForm({ deliveryAddress: event.target.value });
                               }}
-                              placeholder="Direccion completa"
+                              placeholder="Dirección completa"
                             />
+                            {addressIssue ? <span id={deliveryAddressHintId} className="mt-1 block text-xs text-orange-200">{addressIssue.message}</span> : null}
                           </Field>
                           <Field label="GPS" className="sm:col-span-2">
                             <input
@@ -2217,10 +2225,16 @@ export default function MasterOpsOrderEditor({
 
             <div className="shrink-0 border-t border-[#242433] bg-[#0B0B0D] px-5 py-3">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-h-5 text-sm">
+                <div className="min-h-5 text-sm" aria-live="polite">
                   {error ? <span className="text-red-300">{error}</span> : null}
                   {success ? <span className="text-emerald-300">{success}</span> : null}
-                  {!error && !success ? <span className="text-[#8A8A96]">Se guarda con la logica canonica de ordenes.</span> : null}
+                  {addressIssue ? (
+                    <button type="button" className="block text-left text-sm text-orange-200 underline" onClick={() => deliveryAddressRef.current?.focus()}>
+                      Falta la dirección de entrega. Completar dirección
+                    </button>
+                  ) : !error && !success && validationIssues.length > 0 ? (
+                    <span className="text-orange-200">{validationIssues[0].message}</span>
+                  ) : null}
                 </div>
                 <div className="flex justify-end gap-2">
                   <button

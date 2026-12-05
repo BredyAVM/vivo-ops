@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 const json = value => JSON.parse(JSON.stringify(value));
@@ -60,6 +62,32 @@ function findNode(predicate) {
   visit(ast); assert.ok(found); return found;
 }
 const selectClient = findNode(node => ts.isFunctionDeclaration(node) && node.name?.text === 'selectClient').getText(ast);
+test('the save bar explains a missing address and takes the operator to the field', () => {
+  const footer = findNode(node => ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === 'div'
+    && node.openingElement.attributes.properties.some(attr => attr.name?.getText(ast) === 'aria-live')
+    && node.getText(ast).includes('deliveryAddressRef.current?.focus()'));
+  const script = ts.transpileModule('(' + footer.getText(ast) + ')', {
+    fileName: 'footer.tsx', compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  let focused = false;
+  const ctx = { React, error: null, success: null, validationIssues: [], addressIssue: null,
+    deliveryAddressRef: { current: { focus() { focused = true; } } } };
+  const render = () => vm.runInNewContext(script, ctx);
+  assert.doesNotMatch(renderToStaticMarkup(render()), /Completar dirección/);
+  ctx.addressIssue = { code: 'delivery_address', message: 'La dirección es obligatoria para delivery.' };
+  const footerWithIssue = render();
+  const action = React.Children.toArray(footerWithIssue.props.children).find(child => child.type === 'button');
+  assert.equal(action.props.type, 'button');
+  assert.match(renderToStaticMarkup(footerWithIssue), /Falta la dirección de entrega/);
+  action.props.onClick();
+  assert.equal(focused, true);
+  ctx.addressIssue = null;
+  ctx.validationIssues = [{ code: 'edit_reason', message: 'Indica el motivo de la modificación operativa.' }];
+  assert.match(renderToStaticMarkup(render()), /Indica el motivo/);
+  const field = findNode(node => ts.isJsxSelfClosingElement(node) && node.tagName.getText(ast) === 'textarea'
+    && node.getText(ast).includes('ref={deliveryAddressRef}'));
+  assert.match(field.getText(ast), /aria-describedby=\{addressIssue \? deliveryAddressHintId : undefined\}/);
+});
 function changeHandler(field) {
   const opening = findNode(node => (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.attributes.properties.some(attribute =>
     ts.isJsxAttribute(attribute) && attribute.name.getText(ast) === 'value' && attribute.initializer?.getText(ast) === `{form.${field}}`));
