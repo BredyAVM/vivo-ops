@@ -42,7 +42,7 @@ import {
   type MasterOpsEditOrderItem,
   type MasterOpsEditProductComponent,
 } from "./actions";
-import { getMasterOpsOrderEditorValidationIssues } from "./order-editor-validation";
+import { getMasterOpsOrderEditorValidationIssues, type MasterOpsOrderEditorValidationIssue } from "./order-editor-validation";
 import { MASTER_OPS_ORDER_PAYMENT_METHODS } from "./order-editor-payment";
 import type { MasterCrmOrderContext } from "@/lib/crm/advisor-order-context-types";
 import { resolveCrmOrderBenefit } from "@/lib/crm/master-order-benefit";
@@ -76,7 +76,7 @@ function OrderQuantityInput({ qty, readOnly, title, label, onCommit }: {
   const [text, setText] = useState(String(qty));
   return <input
     className={fieldClass()}
-    aria-label={label ?? "Cantidad"}
+    data-order-issue="quantity" aria-label={label ?? "Cantidad"}
     value={text}
     onFocus={selectInputValue}
     onChange={event => setText(event.target.value)}
@@ -266,13 +266,15 @@ function Section({
   title,
   children,
   aside,
+  issue,
 }: {
   title: string;
   children: React.ReactNode;
   aside?: React.ReactNode;
+  issue?: MasterOpsOrderEditorValidationIssue["code"];
 }) {
   return (
-    <section className="rounded-2xl border border-[#242433] bg-[#121218] p-4">
+    <section data-order-issue={issue} tabIndex={issue ? -1 : undefined} className="rounded-2xl border border-[#242433] bg-[#121218] p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold text-[#F5F5F7]">{title}</h3>
         {aside}
@@ -368,7 +370,6 @@ export default function MasterOpsOrderEditor({
   const [crmError, setCrmError] = useState<string | null>(null);
   const [crmReload, setCrmReload] = useState(0);
   const productQtyRef = useRef<HTMLInputElement | null>(null);
-  const deliveryAddressRef = useRef<HTMLTextAreaElement>(null);
   const deliveryAddressHintId = useId();
   const deliveryAddressTouched = useRef(false);
   const savedClientAddresses = clientDeliveryAddresses(form?.client?.recentAddresses);
@@ -670,6 +671,16 @@ export default function MasterOpsOrderEditor({
   if (muerdemeSalesEnabled === false && form?.items.some(item => hasMenuOrderDetails(item.editableDetailLines))) {
     validationIssues.push({ code: 'configuration', message: 'Muérdeme está en preparación. Puedes revisar la mezcla; retira sus productos para guardar solo VIVO.' });
   }
+  if (form?.items.some(item => !item.orderItemId && item.crmPlayMemberId) && (!crmAdvisorMatches || !crmPurchaseEligible || crmLoading)) {
+    validationIssues.push({ code: "crm_benefit", message: "Revisa el asesor y la compra mínima de la jugada antes de guardar." });
+  }
+  for (const item of form?.items ?? []) {
+    try {
+      validateDeliveryQuantity(item.skuSnapshot, item.qty);
+    } catch (cause) {
+      validationIssues.push({ code: "quantity", localId: item.localId, message: cause instanceof Error ? cause.message : "Revisa la cantidad del delivery." });
+    }
+  }
   if (!isAdmin && form && hasUnauthorizedPriceChange(form.items, data?.order.items ?? [], true)) {
     validationIssues.push({ code: "price_override", message: APPROVED_PRICE_CHANGE_MESSAGE });
   }
@@ -677,12 +688,12 @@ export default function MasterOpsOrderEditor({
     for (const item of form.items) {
       const priceDraft = itemPriceDrafts[item.localId];
       if (priceDraft && parseOrderPriceDraft(priceDraft.text) === null) {
-        validationIssues.push({ code: "price_override", message: `Completa el precio en ${currencyLabel(priceDraft.currency)} de ${item.productNameSnapshot}. Usa coma o punto para los decimales.` });
+        validationIssues.push({ code: "price_override", localId: item.localId, message: `Completa el precio en ${currencyLabel(priceDraft.currency)} de ${item.productNameSnapshot}. Usa coma o punto para los decimales.` });
       }
       try {
         prepareEditorCommissionFields(item, originalItemsById.get(Number(item.orderItemId)) ?? {}, true);
       } catch (error) {
-        validationIssues.push({ code: "commission_override", message: `${item.productNameSnapshot}: ${error instanceof Error ? error.message : "Revisa la comisión."}` });
+        validationIssues.push({ code: "commission_override", localId: item.localId, message: `${item.productNameSnapshot}: ${error instanceof Error ? error.message : "Revisa la comisión."}` });
       }
     }
   }
@@ -694,6 +705,18 @@ export default function MasterOpsOrderEditor({
   }, [intent, isAdmin, hasLoadedForm, loading]);
   const canSave = Boolean(form) && validationIssues.length === 0;
   const addressIssue = validationIssues.find(issue => issue.code === "delivery_address");
+  function focusIssue(issue: MasterOpsOrderEditorValidationIssue) {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const line = issue.localId ? dialog.querySelector<HTMLElement>(`[data-order-line="${CSS.escape(issue.localId)}"]`) : null;
+    const selector = `[data-order-issue~="${issue.code}"]`;
+    const target = line?.querySelector<HTMLElement>(selector) ?? line ?? dialog.querySelector<HTMLElement>(selector);
+    if (!target) return;
+    const details = target.closest("details");
+    if (details) details.open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: target.tabIndex < 0 ? "start" : "center" });
+  }
   const requiredPaymentCurrency = getPaymentReportCurrency(form?.paymentMethod);
 
   function patchForm(patch: Partial<MasterOpsEditOrder>) {
@@ -1177,13 +1200,8 @@ export default function MasterOpsOrderEditor({
   async function saveOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!form) return;
-    if (form.items.some((item) => !item.orderItemId && item.crmPlayMemberId) && (!crmAdvisorMatches || !crmPurchaseEligible || crmLoading)) {
-      setError("Revisa el asesor y la compra mínima de la jugada antes de guardar.");
-      return;
-    }
-    try { for (const item of form.items) validateDeliveryQuantity(item.skuSnapshot, item.qty); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Revisa el delivery.'); return; }
     if (!canSave) {
-      setError(validationIssues[0]?.message ?? "Faltan datos obligatorios para guardar.");
+      if (validationIssues[0]) focusIssue(validationIssues[0]);
       return;
     }
 
@@ -1375,13 +1393,13 @@ export default function MasterOpsOrderEditor({
                           <div className="mt-2 grid gap-2 sm:grid-cols-2">
                             <input
                               className={fieldClass()}
-                              value={newClientName}
+                              data-order-issue={newClientName.trim().length < 2 ? "client" : undefined} value={newClientName}
                               onChange={(event) => setNewClientName(event.target.value)}
                               placeholder="Nombre"
                             />
                             <input
                               className={fieldClass()}
-                              value={newClientPhone}
+                              data-order-issue="client" value={newClientPhone}
                               onChange={(event) => setNewClientPhone(event.target.value)}
                               placeholder="Telefono"
                             />
@@ -1401,7 +1419,7 @@ export default function MasterOpsOrderEditor({
                       <Field label="Buscar cliente">
                         <input
                           className={fieldClass()}
-                          value={clientSearch}
+                          data-order-issue="client_fund" value={clientSearch}
                           onChange={(event) => setClientSearch(event.target.value)}
                           placeholder="Nombre o telefono"
                         />
@@ -1455,7 +1473,7 @@ export default function MasterOpsOrderEditor({
                           <Field label={form.source === "walk_in" ? "Asesor responsable" : "Asesor"}>
                             <select
                               className={fieldClass()}
-                              value={form.attributedAdvisorUserId ?? ""}
+                              data-order-issue="advisor" value={form.attributedAdvisorUserId ?? ""}
                               onChange={(event) => patchForm({ attributedAdvisorUserId: event.target.value || null })}
                             >
                               <option value="">Selecciona asesor</option>
@@ -1514,7 +1532,7 @@ export default function MasterOpsOrderEditor({
                   </Section>
 
                   {form.selectedClientId ? (
-                    <Section title={currentCrmContext ? `Jugada · ${currentCrmContext.playName}` : "Jugada del cliente"}>
+                    <Section issue="crm_benefit" title={currentCrmContext ? `Jugada · ${currentCrmContext.playName}` : "Jugada del cliente"}>
                       {!isCreateMode && orderId && hasPersistedCrmBenefit ? (
                         <div className="space-y-2">
                           <CrmOrderValidityPanel key={`validity:${orderId}`} orderId={orderId} />
@@ -1602,7 +1620,7 @@ export default function MasterOpsOrderEditor({
                         <input
                           className={fieldClass()}
                           type="date"
-                          value={form.deliveryDate}
+                          data-order-issue="date" value={form.deliveryDate}
                           onChange={(event) => patchForm({ deliveryDate: event.target.value })}
                         />
                       </Field>
@@ -1610,7 +1628,7 @@ export default function MasterOpsOrderEditor({
                         <div className="grid grid-cols-[1fr_1fr_0.8fr] gap-2">
                           <input
                             className={fieldClass()}
-                            value={form.deliveryHour12}
+                            data-order-issue="time" value={form.deliveryHour12}
                             onChange={(event) => patchForm({ deliveryHour12: event.target.value })}
                             inputMode="numeric"
                           />
@@ -1684,7 +1702,7 @@ export default function MasterOpsOrderEditor({
                           ) : null}
                           <Field label="Dirección de entrega (obligatoria)" className="sm:col-span-2">
                             <textarea
-                              ref={deliveryAddressRef}
+                              data-order-issue="delivery_address"
                               aria-required="true"
                               aria-invalid={Boolean(addressIssue)}
                               aria-describedby={addressIssue ? deliveryAddressHintId : undefined}
@@ -1727,7 +1745,7 @@ export default function MasterOpsOrderEditor({
                       <Field label="Metodo">
                         <select
                           className={fieldClass()}
-                          value={form.paymentMethod}
+                          data-order-issue="payment_method" value={form.paymentMethod}
                           onChange={(event) => {
                             const paymentMethod = event.target.value;
                             const paymentCurrency = getPaymentReportCurrency(paymentMethod);
@@ -1787,7 +1805,7 @@ export default function MasterOpsOrderEditor({
                             <Field label={`Monto que entrega · ${currencyLabel(form.paymentChangeCurrency)}`}>
                             <input
                               className={fieldClass()}
-                              value={form.paymentChangeFor}
+                              data-order-issue="payment_change" value={form.paymentChangeFor}
                               onChange={(event) => patchForm({ paymentChangeFor: event.target.value })}
                               placeholder="Monto que entrega"
                               inputMode="decimal"
@@ -1868,7 +1886,7 @@ export default function MasterOpsOrderEditor({
                           <input className={fieldClass()} value={form.invoiceTaxId} onChange={(event) => patchForm({ invoiceTaxId: event.target.value })} placeholder="RIF/CI" />
                           <input className={fieldClass()} value={form.invoiceAddress} onChange={(event) => patchForm({ invoiceAddress: event.target.value })} placeholder="Direccion fiscal" />
                           <input className={fieldClass()} value={form.invoicePhone} onChange={(event) => patchForm({ invoicePhone: event.target.value })} placeholder="Telefono" />
-                          <input className={fieldClass("sm:col-span-2")} value={form.invoiceTaxPct} onChange={(event) => patchForm({ invoiceTaxPct: event.target.value })} placeholder="% IVA" inputMode="decimal" />
+                          <input className={fieldClass("sm:col-span-2")} data-order-issue="tax" value={form.invoiceTaxPct} onChange={(event) => patchForm({ invoiceTaxPct: event.target.value })} placeholder="% IVA" inputMode="decimal" />
                         </div>
                       ) : null}
                     </div>
@@ -1876,7 +1894,7 @@ export default function MasterOpsOrderEditor({
                 </div>
 
                 <div className="space-y-4">
-                  <div ref={commercialSectionRef} className="scroll-mt-4">
+                  <div tabIndex={-1} data-order-issue="items catalog configuration delivery_item price_override" ref={commercialSectionRef} className="scroll-mt-4">
                   <Section
                     title={intent === "commercial" && isAdmin ? "Precios y comisiones" : "Pedido"}
                     aside={
@@ -1930,7 +1948,7 @@ export default function MasterOpsOrderEditor({
                         const visibleDetailLines = getVisibleEditableDetailLines(item.editableDetailLines);
                         const itemUnitBs = item.unitPriceBsSnapshot ?? 0;
                         return (
-                          <div key={itemKey(item.localId)} className="rounded-xl border border-[#242433] bg-[#0B0B0D] p-3">
+                          <div tabIndex={-1} data-order-line={item.localId} key={itemKey(item.localId)} className="rounded-xl border border-[#242433] bg-[#0B0B0D] p-3">
                             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_82px_120px_auto] md:items-start">
                               <div className="min-w-0">
                                 <div className="font-semibold text-[#F5F5F7]">
@@ -1999,7 +2017,7 @@ export default function MasterOpsOrderEditor({
 
                             {isAdmin && !hasMenuOrderDetails(item.editableDetailLines) ? (
                               <details open={intent === "commercial" ? true : undefined} className="mt-3 rounded-lg border border-[#242433] bg-[#121218] p-2">
-                                <summary className="cursor-pointer text-xs font-semibold text-[#B7B7C2]">
+                                <summary data-order-issue="price_override" className="cursor-pointer text-xs font-semibold text-[#B7B7C2]">
                                   Precio / comisión
                                 </summary>
                                 {!isCrmBenefit ? (
@@ -2072,7 +2090,7 @@ export default function MasterOpsOrderEditor({
                                 ) : null}
                                 <div className="mt-3 grid gap-2 border-t border-[#242433] pt-2 sm:grid-cols-2">
                                   <Field label="Comisión">
-                                    <select className={fieldClass()} aria-label={`Comisión: ${item.productNameSnapshot}`}
+                                    <select className={fieldClass()} data-order-issue="commission_override" aria-label={`Comisión: ${item.productNameSnapshot}`}
                                       value={item.adminCommissionOverrideMode ?? "inherit"}
                                       onChange={(event) => patchItem(item.localId, {
                                         adminCommissionOverrideMode: event.target.value === "inherit" ? null : event.target.value as OrderCommissionMode,
@@ -2125,7 +2143,7 @@ export default function MasterOpsOrderEditor({
                       <Field label={pricingChanged ? "Tasa vigente · Bs/USD" : "Tasa registrada · Bs/USD"}>
                         <input
                           className={fieldClass()}
-                          value={pricingChanged ? compact(fxRate, 6) : form.fxRate}
+                          data-order-issue="rate price_protection" value={pricingChanged ? compact(fxRate, 6) : form.fxRate}
                           onChange={(event) => patchForm({ fxRate: event.target.value })}
                           inputMode="decimal"
                           readOnly={pricingChanged}
@@ -2149,7 +2167,7 @@ export default function MasterOpsOrderEditor({
                         <Field label="% descuento">
                           <input
                             className={fieldClass()}
-                            value={form.discountPct}
+                            data-order-issue="discount" value={form.discountPct}
                             onChange={(event) => patchForm({ discountPct: event.target.value })}
                             inputMode="decimal"
                           />
@@ -2180,29 +2198,6 @@ export default function MasterOpsOrderEditor({
                     </div>
                   </Section>
 
-                  <Section
-                    title="Validación"
-                    aside={
-                      <span className={validationIssues.length === 0 ? "text-xs text-emerald-300" : "text-xs text-orange-200"}>
-                        {validationIssues.length === 0 ? "Lista para guardar" : `${validationIssues.length} pendiente(s)`}
-                      </span>
-                    }
-                  >
-                    {validationIssues.length === 0 ? (
-                      <div className="text-xs text-emerald-200">
-                        Cliente, entrega, pedido, tasa y condiciones de pago están completos.
-                      </div>
-                    ) : (
-                      <div className="space-y-1 text-xs text-orange-100">
-                        {validationIssues.slice(0, 5).map((issue) => (
-                          <div key={`${issue.code}:${issue.message}`}>- {issue.message}</div>
-                        ))}
-                        {validationIssues.length > 5 ? (
-                          <div className="text-[#8A8A96]">Y {validationIssues.length - 5} pendiente(s) más.</div>
-                        ) : null}
-                      </div>
-                    )}
-                  </Section>
 
                   {requiresEditReason ? (
                     <Section title="Motivo de modificacion">
@@ -2213,7 +2208,7 @@ export default function MasterOpsOrderEditor({
                       </div>
                       <textarea
                         className={`${fieldClass()} min-h-[74px] border-orange-500/30`}
-                        value={adminEditReason}
+                        data-order-issue="edit_reason" value={adminEditReason}
                         onChange={(event) => setAdminEditReason(event.target.value)}
                         placeholder="Obligatorio porque la orden ya avanzo en el flujo."
                       />
@@ -2228,12 +2223,19 @@ export default function MasterOpsOrderEditor({
                 <div className="min-h-5 text-sm" aria-live="polite">
                   {error ? <span className="text-red-300">{error}</span> : null}
                   {success ? <span className="text-emerald-300">{success}</span> : null}
-                  {addressIssue ? (
-                    <button type="button" className="block text-left text-sm text-orange-200 underline" onClick={() => deliveryAddressRef.current?.focus()}>
-                      Falta la dirección de entrega. Completar dirección
-                    </button>
-                  ) : !error && !success && validationIssues.length > 0 ? (
-                    <span className="text-orange-200">{validationIssues[0].message}</span>
+                  {validationIssues.length > 0 ? (
+                    <div className="text-xs text-orange-200">
+                      <p className="font-semibold">{validationIssues.length === 1 ? "Falta para guardar" : `Pendientes para guardar (${validationIssues.length})`}</p>
+                      <ul className="mt-0.5 max-h-[18dvh] overflow-y-auto">
+                        {validationIssues.map((issue, index) => (
+                          <li key={`${issue.localId ?? ""}:${issue.code}:${index}`}>
+                            <button type="button" className="min-h-8 text-left underline md:min-h-6" onClick={() => focusIssue(issue)}>
+                              {issue.message}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ) : null}
                 </div>
                 <div className="flex justify-end gap-2">
@@ -2247,10 +2249,11 @@ export default function MasterOpsOrderEditor({
                   </button>
                   <button
                     className="rounded-xl border border-[#FEEF00] bg-[#FEEF00] px-5 py-2 text-sm font-semibold text-[#0B0B0D] disabled:cursor-wait disabled:opacity-60"
-                    type="submit"
-                    disabled={!canSave || saving}
+                    type={canSave ? "submit" : "button"}
+                    onClick={canSave ? undefined : () => focusIssue(validationIssues[0])}
+                    disabled={saving}
                   >
-                    {saving ? "Guardando..." : isCreateMode ? "Crear pedido" : "Guardar modificacion"}
+                    {saving ? "Guardando..." : !canSave ? "Revisar pendientes" : isCreateMode ? "Crear pedido" : "Guardar modificación"}
                   </button>
                 </div>
               </div>

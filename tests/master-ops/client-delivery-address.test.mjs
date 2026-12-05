@@ -62,30 +62,47 @@ function findNode(predicate) {
   visit(ast); assert.ok(found); return found;
 }
 const selectClient = findNode(node => ts.isFunctionDeclaration(node) && node.name?.text === 'selectClient').getText(ast);
-test('the save bar explains a missing address and takes the operator to the field', () => {
+test('the save bar lists every issue, links to the right field and clears resolved issues', () => {
   const footer = findNode(node => ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === 'div'
     && node.openingElement.attributes.properties.some(attr => attr.name?.getText(ast) === 'aria-live')
-    && node.getText(ast).includes('deliveryAddressRef.current?.focus()'));
+    && node.getText(ast).includes('focusIssue(issue)'));
   const script = ts.transpileModule('(' + footer.getText(ast) + ')', {
     fileName: 'footer.tsx', compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  let focused = false;
-  const ctx = { React, error: null, success: null, validationIssues: [], addressIssue: null,
-    deliveryAddressRef: { current: { focus() { focused = true; } } } };
-  const render = () => vm.runInNewContext(script, ctx);
-  assert.doesNotMatch(renderToStaticMarkup(render()), /Completar dirección/);
-  ctx.addressIssue = { code: 'delivery_address', message: 'La dirección es obligatoria para delivery.' };
-  const footerWithIssue = render();
-  const action = React.Children.toArray(footerWithIssue.props.children).find(child => child.type === 'button');
-  assert.equal(action.props.type, 'button');
-  assert.match(renderToStaticMarkup(footerWithIssue), /Falta la dirección de entrega/);
-  action.props.onClick();
-  assert.equal(focused, true);
-  ctx.addressIssue = null;
-  ctx.validationIssues = [{ code: 'edit_reason', message: 'Indica el motivo de la modificación operativa.' }];
-  assert.match(renderToStaticMarkup(render()), /Indica el motivo/);
+  const focus = findNode(node => ts.isFunctionDeclaration(node) && node.name?.text === 'focusIssue');
+  const visited = [];
+  const disclosure = { open: false };
+  const target = (name, details = null) => ({
+    closest: () => details, focus: () => visited.push(name), scrollIntoView() {},
+  });
+  const line = { querySelector: () => target('second item price', disclosure) };
+  const ctx = vm.createContext({ React, CSS: { escape: x => x }, error: null, success: null, validationIssues: [],
+    dialogRef: { current: { querySelector: selector => selector.includes('data-order-line') ? line : target(selector) } } });
+  vm.runInContext(compile(focus.getText(ast)), ctx);
+  const render = () => vm.runInContext(script, ctx);
+  const clickLinks = element => {
+    if (!React.isValidElement(element)) return;
+    if (element.type === 'button') { assert.equal(element.props.type, 'button'); element.props.onClick(); }
+    else React.Children.forEach(element.props.children, clickLinks);
+  };
+  assert.doesNotMatch(renderToStaticMarkup(render()), /<button/);
+  ctx.validationIssues = [
+    { code: 'delivery_address', message: 'La dirección es obligatoria para delivery.' },
+    { code: 'delivery_item', message: 'Agrega el producto de delivery al pedido.' },
+    { code: 'edit_reason', message: 'Indica el motivo de la modificación operativa.' },
+    { code: 'price_override', localId: 'item-2', message: 'Indica el motivo del ajuste de precio.' },
+    { code: 'time', message: 'Revisa la hora.' }, { code: 'date', message: 'Revisa la fecha.' },
+  ];
+  const content = renderToStaticMarkup(render());
+  for (const issue of ctx.validationIssues) assert.ok(content.includes(issue.message));
+  clickLinks(render());
+  assert.deepEqual(visited, ['[data-order-issue~="delivery_address"]', '[data-order-issue~="delivery_item"]',
+    '[data-order-issue~="edit_reason"]', 'second item price', '[data-order-issue~="time"]', '[data-order-issue~="date"]']);
+  assert.equal(disclosure.open, true);
+  ctx.validationIssues.shift();
+  assert.doesNotMatch(renderToStaticMarkup(render()), /dirección es obligatoria/);
   const field = findNode(node => ts.isJsxSelfClosingElement(node) && node.tagName.getText(ast) === 'textarea'
-    && node.getText(ast).includes('ref={deliveryAddressRef}'));
+    && node.getText(ast).includes('data-order-issue="delivery_address"'));
   assert.match(field.getText(ast), /aria-describedby=\{addressIssue \? deliveryAddressHintId : undefined\}/);
 });
 function changeHandler(field) {

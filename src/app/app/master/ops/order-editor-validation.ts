@@ -13,6 +13,7 @@ export type MasterOpsOrderEditorValidationIssue = {
     | "catalog"
     | "quantity"
     | "configuration"
+    | "crm_benefit"
     | "delivery_address"
     | "delivery_item"
     | "rate"
@@ -26,6 +27,7 @@ export type MasterOpsOrderEditorValidationIssue = {
     | "price_protection"
     | "edit_reason";
   message: string;
+  localId?: string;
 };
 
 type ValidationCatalogItem = {
@@ -47,6 +49,7 @@ type ValidationComponent = {
 };
 
 type ValidationItem = {
+  localId?: string;
   productId: number;
   productNameSnapshot: string;
   qty: number;
@@ -203,6 +206,7 @@ export function getMasterOpsOrderEditorValidationIssues(
     if ((!catalogItem || !catalogItem.isActive) && !item.allowInactiveCatalog) {
       issues.push({
         code: "catalog",
+        localId: item.localId,
         message: `${String(item.productNameSnapshot || "El producto")} ya no está activo en el catálogo.`,
       });
       continue;
@@ -212,7 +216,7 @@ export function getMasterOpsOrderEditorValidationIssues(
 
     const qty = numberValue(item.qty);
     if (!Number.isFinite(qty) || qty <= 0 || qty > 9999) {
-      issues.push({ code: "quantity", message: `Revisa la cantidad de ${catalogItem.name}.` });
+      issues.push({ code: "quantity", localId: item.localId, message: `Revisa la cantidad de ${catalogItem.name}.` });
     }
 
     const configurationIssue = getConfigurationIssue(
@@ -221,17 +225,17 @@ export function getMasterOpsOrderEditorValidationIssues(
       input.productComponents ?? []
     );
     if (configurationIssue) {
-      issues.push({ code: "configuration", message: configurationIssue });
+      issues.push({ code: "configuration", localId: item.localId, message: configurationIssue });
     }
 
     if (item.adminPriceOverrideUsd != null) {
       const overrideAmount = numberValue(item.adminPriceOverrideUsd);
       if (!input.isAdmin) {
-        issues.push({ code: "price_override", message: "Solo admin puede crear o cambiar ajustes de precio." });
+        issues.push({ code: "price_override", localId: item.localId, message: "Solo admin puede crear o cambiar ajustes de precio." });
       } else if (!Number.isFinite(overrideAmount) || overrideAmount < 0) {
-        issues.push({ code: "price_override", message: `El ajuste de precio de ${catalogItem.name} es inválido.` });
+        issues.push({ code: "price_override", localId: item.localId, message: `El ajuste de precio de ${catalogItem.name} es inválido.` });
       } else if (String(item.adminPriceOverrideReason || "").trim().length < 4) {
-        issues.push({ code: "price_override", message: `Indica el motivo del ajuste de precio de ${catalogItem.name}.` });
+        issues.push({ code: "price_override", localId: item.localId, message: `Indica el motivo del ajuste de precio de ${catalogItem.name}.` });
       }
     }
   }
