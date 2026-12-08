@@ -7,32 +7,37 @@ import ts from 'typescript';
 function compile(relativePath, imports={}) {
  const source=readFileSync(new URL(relativePath,import.meta.url),'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const module={exports:{}};
- runInNewContext(code,{module,exports:module.exports,require:name=>{
+ const compiledModule={exports:{}};
+ runInNewContext(code,{module:compiledModule,exports:compiledModule.exports,require:name=>{
   if(!(name in imports))throw Error('Unexpected test import: '+name);
   return imports[name];
  },console,Intl,Date,process:{env:{SUPABASE_URL:'http://local.test',SUPABASE_SERVICE_ROLE_KEY:'local-fixture-only'}}});
- return module.exports;
+ return compiledModule.exports;
 }
 const prices=compile('../../src/lib/pricing/order-snapshots.ts');
 const approvals=compile('../../src/lib/orders/approved-price-preservation.ts');
+const advisorApprovals=compile('../../src/lib/orders/advisor-approved-price.ts',{'./approved-price-preservation.ts':approvals});
 const operational=compile('../../src/lib/orders/operational-edit-pricing.ts',{'./approved-price-preservation.ts':approvals,'../pricing/order-snapshots.ts':prices});
 const wallet=compile('../../src/lib/rewards/wallet-model.ts');
 const funding=compile('../../src/lib/rewards/order-funding.ts',{'../pricing/order-snapshots.ts':prices,'./wallet-model.ts':wallet});
 const details=compile('../../src/lib/orders/order-change-detail.ts');
 const advisor='00000000-0000-0000-0000-000000000002';
 
-function fixture(previousFunding={},rpcError=null,actor=advisor) {
+function fixture(previousFunding={},rpcError=null,actor=advisor,orderPatch={}) {
  const calls=[],selections=[],invalidations=[];
  const original={id:7,product_id:25,product_name_snapshot:'Aderezo',qty:1,pricing_origin_currency:'USD',pricing_origin_amount:1.5,
   pricing_fx_rate_snapshot:850,unit_price_usd_snapshot:1.5,line_total_usd:1.5,unit_price_bs_snapshot:1275,line_total_bs_snapshot:1275,
   admin_price_override_usd:null,admin_price_override_reason:null,notes:null,crm_play_member_id:null,crm_play_benefit_id:null,crm_play_benefit_upgrade_id:null,...previousFunding};
- const order={id:11,client_id:1,attributed_advisor_id:advisor,status:'queued',last_modified_at:'2026-10-16T12:00:00Z',extra_fields:{pricing:{fx_rate:850}},total_usd:1.5,fulfillment:'pickup'};
+ const order={id:11,client_id:1,attributed_advisor_id:advisor,status:'queued',last_modified_at:'2026-10-16T12:00:00Z',extra_fields:{pricing:{fx_rate:850}},total_usd:1.5,fulfillment:'pickup',...orderPatch};
  const data={orders:order,order_items:[original],products:[{id:25,name:'Aderezo'}],product_components:[],clients:[{id:1,full_name:'Client'}]};
  const db={from(table){const q={select(columns){selections.push({table,columns});return q;},eq(){return q;},in(){return q;},order(){return q;},maybeSingle:async()=>({data:data[table],error:null}),then(resolve){return Promise.resolve({data:data[table],error:null}).then(resolve);}};return q;},
   async rpc(name,args){calls.push({name,args});return {data:{last_modified_at:'2026-10-16T13:00:00Z'},error:rpcError};}};
  const actions=compile('../../src/app/app/advisor/new/actions.ts',{
   'next/cache':{revalidatePath:path=>invalidations.push(path)},
+  'next/server':{after:()=>{}},'node:crypto':{randomUUID:()=> 'fixture-request'},
+  '@/lib/orders/advisor-created-push':{},
+  '@/lib/brands/order-menu-save':{verifyMuerdemeOrderItems:async()=>{}},
+  '@/lib/brands/order-menu':{hasMenuOrderDetails:()=>false},
   '@/lib/rewards/revalidate-wallet':{revalidateRewardWallet:()=>invalidations.push('wallet')},
   '@/lib/rewards/order-funding':funding,
   '@supabase/supabase-js':{createClient:()=>db},'@/lib/auth':{requireAuthContext:async()=>({user:{id:actor},supabase:db})},
@@ -40,7 +45,8 @@ function fixture(previousFunding={},rpcError=null,actor=advisor) {
   '@/lib/crm/advisor-order-context':{},'@/lib/crm/catalog-gift':{},'@/lib/events/event-budget':{},
   '@/lib/orders/order-change-detail':details,'@/lib/orders/order-labels':{},
   '@/lib/orders/order-detail-persistence':{normalizeOrderDetailForSave:(_product,_qty,lines)=>lines},
-  '@/lib/orders/approved-price-preservation':approvals,'@/lib/orders/operational-edit-pricing':operational,'@/lib/push':{},
+  '@/lib/orders/approved-price-preservation':approvals,'@/lib/orders/advisor-approved-price':advisorApprovals,
+  '@/lib/orders/operational-edit-pricing':operational,'@/lib/push':{},
  });
  const input={orderId:11,expectedLastModifiedAt:order.last_modified_at,payload:{client_id:1,attributed_advisor_id:advisor,source:'advisor',status:'created',fulfillment:'pickup',extra_fields:{pricing:{fx_rate:850}},total_usd:0,total_bs_snapshot:0},
   items:[{orderItemId:7,productId:25,qty:1,sourcePriceCurrency:'USD',sourcePriceAmount:1.5,unitPriceUsdSnapshot:0,lineTotalUsd:0,unitPriceBsSnapshot:0,lineTotalBsSnapshot:0,productNameSnapshot:'Aderezo',editableDetailLines:[],crmPlayMemberId:null,crmPlayBenefitId:null,crmPlayBenefitUpgradeId:null,
@@ -73,4 +79,21 @@ test('ordinary historical prices are still protected; failed or unauthorized edi
  assert.equal((await failed.actions.replaceAdvisorOrderItemsAction(failed.input)).ok,false);assert.equal(failed.invalidations.length,0);
  const denied=fixture({},null,'00000000-0000-0000-0000-000000000003');
  assert.equal((await denied.actions.replaceAdvisorOrderItemsAction(denied.input)).ok,false);assert.equal(denied.calls.length,0);
+});
+
+test('actual invoice action hydrates the stored approval and retains the event 5% without trusting browser metadata',async()=>{
+ const f=fixture({admin_price_override_usd:137.25,admin_price_override_reason:'Evento aprobado',
+  pricing_origin_amount:137.25,unit_price_usd_snapshot:137.25,line_total_usd:137.25,
+  unit_price_bs_snapshot:128597.76,line_total_bs_snapshot:128597.76},null,advisor,
+  {extra_fields:{pricing:{fx_rate:936.96},event_budget:{commission_mode:'fixed_item',commission_value:5}}});
+ Object.assign(f.input.items[0],{sourcePriceAmount:137.25,rewardGrantId:null,rewardPurpose:null,rewardAmountUsd:null});
+ f.input.payload.extra_fields.documents={has_invoice:true,invoice_snapshot:{company_name:'Salma'}};
+ f.input.payload.extra_fields.event_budget={commission_value:99};
+ const result=await f.actions.replaceAdvisorOrderItemsAction(f.input);assert.equal(result.ok,true,result.message);
+ const submitted=f.calls[0].args;
+ assert.equal(submitted.p_items[0].admin_price_override_usd,137.25);
+ assert.equal(submitted.p_items[0].admin_price_override_reason,'Evento aprobado');
+ assert.equal(submitted.p_items[0].line_total_bs_snapshot,128597.76);
+ assert.equal(submitted.p_order_patch.extra_fields.event_budget.commission_value,5);
+ assert.equal(submitted.p_order_patch.extra_fields.documents.has_invoice,true);
 });

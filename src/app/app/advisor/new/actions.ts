@@ -23,6 +23,7 @@ import {
 import { formatOrderDisplayLabel } from '@/lib/orders/order-labels';
 import { normalizeOrderDetailForSave, type DetailComponent } from '@/lib/orders/order-detail-persistence';
 import { storedApprovedPriceLine } from '@/lib/orders/approved-price-preservation';
+import { advisorApprovedPriceEvidence } from '@/lib/orders/advisor-approved-price';
 import { preservedAgreedPriceSnapshot } from '@/lib/orders/operational-edit-pricing';
 import { sendPushToRoleDevices } from '@/lib/push';
 
@@ -1292,6 +1293,13 @@ export async function replaceAdvisorOrderItemsAction(input: {
     // Never restore the former customer's charge over a newly selected prize
     // (or restore the former discount when the advisor removes/changes it).
     if (rewardFundingChanged(item, originalFunding.get(Number(item.orderItemId)))) continue;
+    const approved = advisorApprovedPriceEvidence(
+      { ...item, editableDetailLines: details[index] }, originalPrices.get(Number(item.orderItemId)),
+    );
+    if (approved) {
+      Object.assign(itemsPayload[index], approved);
+      continue;
+    }
     const snapshot = preservedAgreedPriceSnapshot({ ...item, adminPriceOverrideUsd: null, adminPriceOverrideReason: null },
       originalPrices.get(Number(item.orderItemId)), Number((order.extra_fields as { pricing?: { fx_rate?: number | string } } | null)?.pricing?.fx_rate || 0));
     if (!snapshot) continue;
@@ -1317,6 +1325,8 @@ export async function replaceAdvisorOrderItemsAction(input: {
   const extraFields = sanitizePlainObject(order.extra_fields);
   const existingReview = sanitizePlainObject(extraFields.review);
   const nextExtraFields = sanitizePlainObject(payload.extra_fields);
+  // An invoice edit cannot remove or replace the event's agreed commission.
+  if (extraFields.event_budget) nextExtraFields.event_budget = extraFields.event_budget;
   const incomingReview = sanitizePlainObject(nextExtraFields.review);
   const clientIds = Array.from(
     new Set([Number(order.client_id || 0), Number(payload.client_id || 0)].filter((id) => id > 0))

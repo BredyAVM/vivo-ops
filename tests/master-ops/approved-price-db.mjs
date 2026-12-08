@@ -1,5 +1,5 @@
 // Isolated PostgreSQL. No production credentials, real orders or outbound effects.
-import { PGlite } from '../../outputs/crm-auto-link-test-runtime/node_modules/@electric-sql/pglite/dist/index.js';
+import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const db = new PGlite();
@@ -145,6 +145,62 @@ await check('Administrator retains existing ability to change an approved price'
   await db.exec("select set_config('test.role','admin',true); update products set is_active=true");
   const result=(await save([{...items[0],admin_price_override_usd:2,pricing_origin_amount:2,unit_price_usd_snapshot:2,line_total_usd:1},items[1]]))[0].result;
   assert.equal(result.item_count,2);
+});
+await check('reproduces advisor invoice rejection before the correction', async()=>{
+  await db.exec("update orders set status='queued' where id=1; select set_config('test.role','advisor',true),set_config('test.uid','00000000-0000-0000-0000-000000000002',true)");
+  await assert.rejects(save(items,{status:'created',fulfillment:'pickup',delivery_address:null,
+    extra_fields:{pricing:{fx_rate:857.89},documents:{has_invoice:true,invoice_snapshot:{company_name:'Cliente'}}}}), /Solo Administración/);
+});
+
+await db.exec(sql('20261208221054_advisor_preserve_approved_invoice_edits.sql'));
+const advisorPatch = {status:'created',fulfillment:'pickup',delivery_address:null,
+  extra_fields:{pricing:{fx_rate:857.89},documents:{has_invoice:true,invoice_snapshot:{company_name:'Cliente',tax_id:'J-12345678-9'}}}};
+async function advisor() {
+  await db.exec("update orders set status='queued' where id=1; select set_config('test.role','advisor',true),set_config('test.uid','00000000-0000-0000-0000-000000000002',true)");
+}
+await check('advisor invoice save keeps approved USD zero and VES lines byte-for-byte without writes',async()=>{
+  await advisor();
+  await save(items,advisorPatch);
+  assert.deepEqual(await rows('select * from order_items order by id'),original);
+  assert.equal((await rows('select count(*) n from test_item_writes'))[0].n,0);
+  assert.equal((await rows('select extra_fields from orders where id=1'))[0].extra_fields.documents.has_invoice,true);
+  assert.equal((await rows('select count(*) n from test_audit where item_id is not null'))[0].n,2);
+});
+await check('Salma-style 137.25 event and zero delivery retain exact prices and linked commission evidence',async()=>{
+  await db.exec("select set_config('test.role','admin',true); update products set is_active=true; update order_items set qty=1,pricing_origin_currency='USD',pricing_origin_amount=case id when 2 then 137.25 else 0 end,unit_price_usd_snapshot=case id when 2 then 137.25 else 0 end,line_total_usd=case id when 2 then 137.25 else 0 end,unit_price_bs_snapshot=case id when 2 then 128597.76 else 0 end,line_total_bs_snapshot=case id when 2 then 128597.76 else 0 end,admin_price_override_usd=case id when 2 then 137.25 else 0 end; delete from test_item_writes;");
+  const eventItems=await rows('select * from order_items order by id');
+  await advisor();
+  await save(eventItems.map(i=>({...i,order_item_id:i.id})),{...advisorPatch,extra_fields:{...advisorPatch.extra_fields,pricing:{fx_rate:936.96},event_budget:{commission_mode:'fixed_item',commission_value:5}}});
+  assert.deepEqual(await rows('select * from order_items order by id'),eventItems);
+  const saved=(await rows('select total_usd,total_bs_snapshot,extra_fields from orders where id=1'))[0];
+  assert.equal(Number(saved.total_usd),137.25);assert.equal(Number(saved.total_bs_snapshot),128597.76);
+  assert.equal(saved.extra_fields.event_budget.commission_value,5);
+  assert.equal((await rows('select count(*) n from test_item_writes'))[0].n,0);
+});
+await check('direct advisor RPC cannot replace event commission metadata',async()=>{
+  await db.exec(`update orders set extra_fields=extra_fields||'{"event_budget":{"commission_mode":"fixed_item","commission_value":5}}'::jsonb where id=1`);
+  await advisor();
+  await save(items,{...advisorPatch,extra_fields:{...advisorPatch.extra_fields,event_budget:{commission_mode:'fixed_item',commission_value:99}}});
+  assert.equal((await rows('select extra_fields from orders where id=1'))[0].extra_fields.event_budget.commission_value,5);
+  assert.deepEqual(await rows('select * from order_items order by id'),original);
+});
+for (const [name,change] of Object.entries({price:{admin_price_override_usd:5},quantity:{qty:1},product:{product_id:70},
+  origin:{pricing_origin_amount:1},currency:{pricing_origin_currency:'VES'},usd:{line_total_usd:1},bs:{line_total_bs_snapshot:1},
+  reason:{admin_price_override_reason:'Otra aprobación'},notes:{notes:'Otra composición'},removeApproval:{admin_price_override_usd:null},
+  crm:{crm_play_member_id:9},copied:{order_item_id:null},reward:{reward_grant_id:99}}))
+await check('advisor cannot alter approved '+name,async()=>{
+  await advisor();await assert.rejects(save([{...items[0],...change},items[1]],advisorPatch),/Solo Administración/);
+  assert.deepEqual(await rows('select * from order_items order by id'),original);
+});
+await check('advisor cannot remove approval, change client, edit someone else, bypass status, or use a stale editor',async()=>{
+  await advisor();await assert.rejects(save([items[0]],advisorPatch),/Solo Administración/);
+  await assert.rejects(save(items,{...advisorPatch,client_id:2}),/Solo Administración/);
+  await db.exec("select set_config('test.uid','00000000-0000-0000-0000-000000000004',true)");
+  await assert.rejects(save(items,advisorPatch),/No puedes/);
+  await advisor();await db.exec("update orders set status='in_kitchen' where id=1");
+  await assert.rejects(save(items,advisorPatch),/cocina/);
+  await advisor();await db.exec('update orders set last_modified_at=now() where id=1');
+  await assert.rejects(save(items,advisorPatch),/cambió mientras/);
 });
 console.log(`${checks} isolated database checks passed`);
 await db.close();
