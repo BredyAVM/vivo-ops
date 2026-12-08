@@ -2,6 +2,12 @@
 
 Fecha: 2026-07-30
 
+**Regla vigente desde 2026-12-08:** presentar un conteo o reconteo no cambia el
+saldo. Solo la aprobación de cada ítem por Máster/Administración lo ajusta,
+conservando los movimientos posteriores a la captura. Esta decisión sustituye
+las referencias históricas al ajuste inmediato al presentar. Ver
+[aprobación y referencia de reconteos](INVENTORY_COUNT_APPROVAL_CUTOVER_2026-12-08.md).
+
 Estado: **borrador v1 para validación operativa producto por producto**.
 
 Este documento define la lógica compartida de inventario para catálogo, asesor,

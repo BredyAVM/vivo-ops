@@ -373,8 +373,8 @@ export default function KitchenInventoryCountClient({
         });
         setMessage(
           result.recountCountId != null
-            ? `${inventoryCountFolio(result.countId)} quedó aplicado. Hay ${result.varianceCount} ${result.varianceCount === 1 ? 'diferencia en bebidas' : 'diferencias en bebidas'}; completa ahora la segunda verificación ciega.`
-            : `${inventoryCountFolio(result.countId)} enviado a revisión. La existencia ya quedó ajustada a lo contado.`,
+            ? `${inventoryCountFolio(result.countId)} quedó pendiente de aprobación. Hay ${result.varianceCount} ${result.varianceCount === 1 ? 'diferencia en bebidas' : 'diferencias en bebidas'}; completa ahora la segunda verificación ciega. El saldo no ha cambiado.`
+            : `${inventoryCountFolio(result.countId)} enviado a revisión. El saldo cambiará cuando el Máster apruebe cada ítem.`,
         );
         setDrafts({});
         setNotes('');

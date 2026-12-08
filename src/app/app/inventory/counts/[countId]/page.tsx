@@ -37,7 +37,7 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
   const countId = Number(countIdParam);
   if (!Number.isSafeInteger(countId) || countId <= 0) notFound();
 
-  const [countResult, linesResult, childrenResult] = await Promise.all([
+  const [countResult, linesResult, childrenResult, referencesResult] = await Promise.all([
     ctx.supabase
       .from('inventory_counts')
       .select('id,count_kind,status,responsible_role,parent_count_id,notes,created_at,submitted_at,reviewed_at,shift_business_date')
@@ -62,9 +62,10 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
       .select('id,status')
       .eq('parent_count_id', countId)
       .order('id', { ascending: true }),
+    ctx.supabase.rpc('inventory_count_reference_context_v1', { p_count_id: countId }),
   ]);
 
-  const firstError = countResult.error ?? linesResult.error ?? childrenResult.error;
+  const firstError = countResult.error ?? linesResult.error ?? childrenResult.error ?? referencesResult.error;
   if (firstError) {
     throw new Error(`No se pudo cargar el conteo #${countId}: ${firstError.message}`);
   }
@@ -84,6 +85,16 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
     shiftBusinessDate: rawCount.shift_business_date == null ? null : String(rawCount.shift_business_date),
   };
 
+  const references = new Map<number, { original: number | null; first: number | null }>();
+  for (const value of Array.isArray(referencesResult.data) ? referencesResult.data : []) {
+    if (value && typeof value === 'object') {
+      const reference = value as Record<string, unknown>;
+      references.set(Number(reference.line_id), {
+        original: toNullableNumber(reference.original_expected_units),
+        first: toNullableNumber(reference.first_counted_units),
+      });
+    }
+  }
   const lines: InventoryCountDetailLine[] = (linesResult.data ?? []).map((rawLine) => {
     const inventoryItem = toInventoryItem(rawLine.inventory_items);
     const inventoryItemId = Number(rawLine.inventory_item_id);
@@ -97,6 +108,9 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
         ? null
         : String(inventoryItem.primary_count_location_code),
       expectedQuantityUnits: toNullableNumber(rawLine.expected_quantity_units) ?? 0,
+      originalExpectedQuantityUnits: references.get(Number(rawLine.id))?.original
+        ?? toNullableNumber(rawLine.expected_quantity_units) ?? 0,
+      firstCountedQuantityUnits: references.get(Number(rawLine.id))?.first ?? null,
       currentStockUnits: toNullableNumber(inventoryItem?.current_stock_units) ?? 0,
       countedQuantityUnits: toNullableNumber(rawLine.counted_quantity_units),
       differenceQuantityUnits: toNullableNumber(rawLine.difference_quantity_units),

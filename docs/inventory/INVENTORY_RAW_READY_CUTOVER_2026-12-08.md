@@ -47,6 +47,10 @@ Migración: `20261208193605_inventory_raw_consumption_on_ready_v1.sql`.
 
 ## Auditoría adicional: referencia de los reconteos (sin modificar)
 
+Esta sección describe el comportamiento previo. Quedó sustituido por
+[aprobación de conteos por ítem](INVENTORY_COUNT_APPROVAL_CUTOVER_2026-12-08.md)
+tras la autorización posterior del usuario el mismo día.
+
 La presentación de conteos y reconteos aplica inmediatamente `stock_count` al
 saldo. La aceptación posterior no aplica otro movimiento. Al solicitar un
 reconteo manual o automático se copia `inventory_items.current_stock_units` a

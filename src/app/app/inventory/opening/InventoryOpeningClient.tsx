@@ -268,8 +268,8 @@ export default function InventoryOpeningClient({
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs leading-5 text-[#858591]">
-              No se muestra la existencia previa. Al presentar, el saldo pasa a lo contado y Master puede
-              aceptar o pedir reconteos selectivos.
+              No se muestra la existencia previa. Al presentar, queda pendiente de revisión.
+              El saldo se ajusta cuando Máster acepta cada ítem; puede pedir reconteos selectivos.
             </p>
             <button
               type="button"

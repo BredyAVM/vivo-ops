@@ -99,7 +99,7 @@ export default function InventoryAdminPilotClient({
             }],
             notes: notes || 'Conteo físico puntual registrado desde el piloto administrativo.',
           });
-          setMessage(`Folio INV-${String(result.countId).padStart(4, '0')} registrado. El saldo ya refleja ${quantity(parsedQuantity)} ${selectedItem.unitName}.`);
+          setMessage(`Folio INV-${String(result.countId).padStart(4, '0')} registrado con ${quantity(parsedQuantity)} ${selectedItem.unitName}. Pendiente de aprobación; el saldo todavía no cambia.`);
         } else {
           await adjustInventoryStockAction({
             operationId: crypto.randomUUID(),
@@ -147,7 +147,7 @@ export default function InventoryAdminPilotClient({
 
           <div className="mt-4 rounded-xl border border-sky-400/25 bg-sky-400/5 px-3 py-3 text-xs leading-5 text-sky-100">
             {mode === 'count'
-              ? 'Recomendado cuando alguien verificó físicamente la cantidad. Crea un reporte de conteo y alinea el saldo de inmediato.'
+              ? 'Registra la cantidad verificada físicamente. El saldo cambia cuando Máster o Administración aprueba el conteo.'
               : 'Úsalo para corregir un dato conocido sin presentarlo como conteo físico. El motivo queda en el movimiento.'}
           </div>
 

@@ -38,6 +38,8 @@ export type InventoryCountDetailLine = {
   inventoryGroup: string;
   countLocationCode: string | null;
   expectedQuantityUnits: number;
+  originalExpectedQuantityUnits: number;
+  firstCountedQuantityUnits: number | null;
   currentStockUnits: number;
   countedQuantityUnits: number | null;
   differenceQuantityUnits: number | null;
@@ -68,6 +70,7 @@ const statusLabels: Record<string, string> = {
   recount_requested: 'Reconteo solicitado',
   expired: 'Vencido',
   cancelled: 'Cancelado',
+  superseded: 'Sustituido por conteo posterior',
 };
 
 function formatDate(value: string | null) {
@@ -304,6 +307,11 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
         <InfoCard label="Líneas" value={String(lines.length)} />
       </div>
 
+      <p className="mt-4 text-sm text-[#A6A6B2]">
+        Presentar o recontar no cambia las existencias. El saldo se ajusta al aprobar cada ítem,
+        conservando las entradas y salidas posteriores al conteo.
+      </p>
+
       {count.parentCountId != null || childrenCounts.length > 0 ? (
         <div className="mt-4 flex flex-wrap gap-2 rounded-2xl border border-[#242433] bg-[#111117] p-4 text-sm">
           {count.parentCountId != null ? (
@@ -338,9 +346,10 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
                 {canSelectRecountLines ? <th className="w-12 px-4 py-3">Revisar</th> : null}
                 <th className="px-4 py-3">Ítem</th>
                 <th className="px-4 py-3">Unidad</th>
-                <th className="px-4 py-3 text-right">{canRequestSupplementalRecount ? 'Sistema ahora' : 'Sistema al abrir'}</th>
-                <th className="px-4 py-3 text-right">Contado</th>
-                <th className="px-4 py-3 text-right">Diferencia</th>
+                <th className="px-4 py-3 text-right">Referencia original</th>
+                {count.countKind === 'recount' ? <th className="px-4 py-3 text-right">Primer conteo</th> : null}
+                <th className="px-4 py-3 text-right">{count.countKind === 'recount' ? 'Reconteo' : 'Contado'}</th>
+                <th className="px-4 py-3 text-right">Diferencia original</th>
                 <th className="px-4 py-3">Estado</th>
                 <th className="px-4 py-3">Nota</th>
               </tr>
@@ -368,18 +377,21 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
                   <td className="px-4 py-3 font-semibold">{line.itemName}</td>
                   <td className="px-4 py-3 text-[#A6A6B2]">{line.unitName}</td>
                   <td className="px-4 py-3 text-right text-[#A6A6B2]">
-                    {count.status === 'open' ? 'Oculto' : canRequestSupplementalRecount ? (
+                    {count.status === 'open' ? 'Oculto' : (
                       <>
-                        <div className="font-semibold text-white">{formatQuantity(line.currentStockUnits)} {line.unitName}</div>
-                        <div className="mt-0.5 text-[11px] text-[#777784]">Al abrir: {formatQuantity(line.expectedQuantityUnits)}</div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="font-semibold text-white">{formatQuantity(line.expectedQuantityUnits)} {line.unitName}</div>
-                        <div className="mt-0.5 text-[11px] text-[#777784]">Ahora: {formatQuantity(line.currentStockUnits)}</div>
+                        <div className="font-semibold text-white">{formatQuantity(line.originalExpectedQuantityUnits)} {line.unitName}</div>
+                        <div className="mt-0.5 text-[11px] text-[#9696A3]">Saldo vigente: {formatQuantity(line.currentStockUnits)}</div>
+                        {line.expectedQuantityUnits !== line.originalExpectedQuantityUnits ? (
+                          <div className="mt-0.5 text-[11px] text-[#9696A3]">Esperado al contar: {formatQuantity(line.expectedQuantityUnits)}</div>
+                        ) : null}
                       </>
                     )}
                   </td>
+                  {count.countKind === 'recount' ? (
+                    <td className="px-4 py-3 text-right text-[#A6A6B2]">
+                      {count.status === 'open' ? 'Oculto' : formatQuantity(line.firstCountedQuantityUnits)}
+                    </td>
+                  ) : null}
                   <td className="px-4 py-3 text-right font-semibold">
                     {canSubmitOpen ? (
                       <input
@@ -396,8 +408,17 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
                       />
                     ) : formatQuantity(line.countedQuantityUnits)}
                   </td>
-                  <td className={`px-4 py-3 text-right font-semibold ${differenceClass(line.differenceQuantityUnits)}`}>
-                    {count.status === 'open' ? '—' : formatQuantity(line.differenceQuantityUnits)}
+                  <td className={`px-4 py-3 text-right font-semibold ${differenceClass(line.countedQuantityUnits == null ? null : line.countedQuantityUnits - line.originalExpectedQuantityUnits)}`}>
+                    {count.status === 'open' || line.countedQuantityUnits == null ? '—' : (
+                      <>
+                        <div>{formatQuantity(line.countedQuantityUnits - line.originalExpectedQuantityUnits)} {line.unitName}</div>
+                        {line.expectedQuantityUnits !== line.originalExpectedQuantityUnits ? (
+                          <div className="mt-0.5 text-[11px] font-normal text-[#9696A3]">
+                            Con movimientos: {formatQuantity(line.differenceQuantityUnits)}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-[#A6A6B2]">{statusLabels[line.lineStatus] ?? line.lineStatus}</td>
                   <td className="max-w-xs px-4 py-3 text-[#A6A6B2]">{line.note ?? '—'}</td>
@@ -466,7 +487,7 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
                   disabled={isPending || selectedLineIds.size === 0}
                   className="rounded-xl border border-amber-400/40 px-4 py-2.5 text-sm font-semibold text-amber-200 disabled:opacity-40"
                 >
-                  Solicitar reconteo ({selectedLineIds.size})
+                  Recontar {selectedLineIds.size} y aprobar los demás
                 </button>
                 <button
                   type="button"

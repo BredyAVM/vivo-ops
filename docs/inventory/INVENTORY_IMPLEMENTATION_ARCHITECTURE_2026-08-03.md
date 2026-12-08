@@ -2,6 +2,12 @@
 
 Fecha: 2026-08-03
 
+Actualización 2026-12-08: los conteos quedan pendientes sin modificar existencias
+hasta su aprobación por ítem. Los reconteos mantienen la referencia original y
+la aprobación conserva los movimientos posteriores. Prevalece
+[este contrato de corte](INVENTORY_COUNT_APPROVAL_CUTOVER_2026-12-08.md) sobre las
+descripciones históricas de ajuste inmediato al presentar.
+
 Estado: arquitectura aprobada; clasificación, políticas, recetas, motor
 atómico, resolución de ventas y compromisos fechados aplicados. La apertura y
 el corte operativo siguen pendientes.
