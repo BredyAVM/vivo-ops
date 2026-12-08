@@ -2,6 +2,11 @@
 
 Fecha: 2026-08-20
 
+Actualización 2026-12-08: los crudos (`inventory_group = raw`) se consumen al
+marcar la orden `ready` / Preparado. La regla de salida descrita aquí continúa
+para bebidas y demás ítems, y como respaldo si se omitió Preparado. Ver
+[corte de crudos al preparar](INVENTORY_RAW_READY_CUTOVER_2026-12-08.md).
+
 ## Decisión canónica
 
 Una orden delivery consume inventario cuando se entrega al motorizado y pasa a

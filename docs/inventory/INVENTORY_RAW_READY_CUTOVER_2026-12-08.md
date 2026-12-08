@@ -1,0 +1,62 @@
+# Crudos al preparar — 2026-12-08
+
+## Regla operativa
+
+Desde este cambio, al pasar la orden a **Preparado** (`ready`) se descuentan
+los ítems del grupo `raw`, incluidas las UND descompuestas de combos y servicios.
+Las cantidades ya cocinadas en el calentador no forman parte del conteo de crudos.
+La cantidad consumida deja también de aparecer como compromiso pendiente.
+
+Las bebidas conservan su regla: delivery al salir con el motorizado
+(`out_for_delivery`), retiro al entregar al cliente (`delivered`). Salsas y
+prefritos mantienen su momento anterior; no se amplía este cambio a esos grupos.
+
+Al despachar o entregar se consume solamente lo que aún falta según los
+movimientos `sale_out` no revertidos de la orden. Un conteo entre Preparado y
+Entrega no borra esa evidencia ni provoca otro descuento. Las repeticiones de
+estado tampoco duplican consumo. Si se omite Preparado, la salida conserva el
+respaldo de consumo único. Una cancelación después de cocinar no convierte el
+producto cocinado en crudo: no hay devolución automática de ese consumo.
+
+## Implementación y alcance
+
+- Se reutilizan `inventory_movements`, `inventory_planned_flows` y el disparador
+  existente de estado. No se crean tablas ni columnas.
+- El movimiento temprano es `sale_out` con motivo `order_prepared`.
+- El cálculo pendiente usa el historial de consumo por orden/ítem, no el saldo.
+- Los compromisos se reconstruyen descontando lo ya consumido.
+- Se conservan permisos, bloqueos transaccionales e idempotencia; la función
+  auxiliar es privada y de seguridad invocadora, sin ampliación de acceso a datos.
+- Stock insuficiente puede quedar negativo. Una falla de configuración produce
+  `inventory_sale_sync_failed` con etapa `order_prepared`, sin frenar la orden.
+- No se modifican órdenes históricas, pagos, comisiones ni conteos. Las órdenes
+  que ya estaban Preparadas antes de instalarlo conservan el respaldo al salir;
+  no se aplica retroactividad sobre saldos que pudieron haber sido recontados.
+
+## Verificación
+
+`tests/inventory/ready-consumption.test.mts` ejecuta las funciones PostgreSQL con
+el resolvedor existente: crudos y bebidas separados; delivery y retiro; combos;
+repeticiones; conteo entre etapas; ampliación positiva; cancelación; salida sin
+Preparado; órdenes ya preparadas antes del cambio; negativos y errores sin
+bloqueo; permisos y conservación de registros de pagos/comisiones.
+
+También se ejecuta `npm run test:brands` (203 pruebas) y `npm run build`.
+
+Migración: `20261208193605_inventory_raw_consumption_on_ready_v1.sql`.
+
+## Auditoría adicional: referencia de los reconteos (sin modificar)
+
+La presentación de conteos y reconteos aplica inmediatamente `stock_count` al
+saldo. La aceptación posterior no aplica otro movimiento. Al solicitar un
+reconteo manual o automático se copia `inventory_items.current_stock_units` a
+su referencia esperada, que ya incluye el primer conteo no aceptado. Por eso
+repetir la primera cifra puede mostrar diferencia cero aunque difiera de la
+referencia del conteo original, guardada en su línea padre.
+
+Ejemplo auditado en INV-0562: Bombys, referencia del padre 86 UND, primer conteo
+56 UND, referencia del reconteo 56 UND y reconteo 56 UND. La diferencia original
+de -30 UND permanece en el padre, pero no se muestra como referencia del hijo.
+Separar esa comparación original de los movimientos posteriores y decidir si
+la aceptación debe condicionar el saldo es un cambio distinto; esta migración
+no altera dicho comportamiento ni reescribe los conteos existentes.
