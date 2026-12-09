@@ -508,14 +508,14 @@ export function AccountDetail({ detail, basePath }: AccountDetailProps) {
             {workstreamLabels[account.workstream]} · {account.currencyCode} · {account.isActive ? 'Activa' : 'Inactiva'}
           </p>
         </div>
-        <div className="min-w-0 lg:text-right">
-          <p className={`mb-1 text-[10px] font-bold uppercase tracking-[0.12em] ${account.anchorKind === 'none' ? 'text-orange-200' : 'text-[#858592]'}`}>
-            {account.anchorKind === 'none' ? 'Saldo parcial' : 'Saldo confirmado'}
+        <div className="min-w-0 rounded-lg border-l-2 border-[#FFFF00] bg-[#15151B] px-3 py-2">
+          <p className="mb-1 text-xs font-semibold text-[#FFFF00]">
+            Saldo actual{account.anchorKind === 'none' && <span className="ml-2 text-orange-200">Parcial</span>}
           </p>
-          <p className="text-lg font-medium leading-tight text-[#D5D5DD] tabular-nums [overflow-wrap:anywhere]">
+          <p className="text-lg font-semibold leading-tight text-[#E1E1E8] tabular-nums [overflow-wrap:anywhere]">
             {formatNative(account.balanceNative, account.currencyCode)}
           </p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#7D7D89] lg:justify-end">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#A7A7B1]">
             {account.currencyCode === 'VES' && account.currentValueUsd !== null ? <span>≈ {formatUsd(account.currentValueUsd)}</span> : null}
             <time dateTime={detail.asOf}>{formatAsOf(detail.asOf)}</time>
           </div>
@@ -639,7 +639,7 @@ export function AccountDetail({ detail, basePath }: AccountDetailProps) {
           <DetailKpi label="Entradas" value={formatNative(detail.period.inflowNative, account.currencyCode)} tone="positive" />
           <DetailKpi label="Salidas" value={formatNative(detail.period.outflowNative, account.currencyCode)} />
           <DetailKpi
-            label="Neto"
+            label="Variación del período"
             value={formatNative(detail.period.netNative, account.currencyCode)}
             tone={detail.period.netNative >= 0 ? 'positive' : 'warning'}
           />

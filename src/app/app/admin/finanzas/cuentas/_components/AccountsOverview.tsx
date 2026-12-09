@@ -156,9 +156,11 @@ function AccountIdentity({ account }: { account: AdminFinanceAccountSnapshot }) 
 function BalanceValue({ account }: { account: AdminFinanceAccountSnapshot }) {
   return (
     <div className="min-w-0">
-      <p className="font-medium text-[#D5D5DD] tabular-nums [overflow-wrap:anywhere]">
+      <p className="mb-0.5 text-xs font-semibold text-[#FFFF00] lg:hidden">Saldo actual</p>
+      <p className="font-semibold text-[#E1E1E8] tabular-nums [overflow-wrap:anywhere]">
         {formatNative(account.balanceNative, account.currencyCode)}
       </p>
+      {account.anchorKind === 'none' && <p className="text-[11px] text-orange-200">Saldo parcial</p>}
       {account.currencyCode === 'VES' ? (
         account.currentValueUsd === null ? (
           <p className="mt-0.5 text-[11px] text-orange-200">Sin tasa</p>
@@ -390,7 +392,7 @@ export function AccountsOverview({ overview, filters, basePath }: AccountsOvervi
                 <tr>
                   <th className="w-[25%] px-3 py-2.5">Cuenta</th>
                   <th className="w-[9%] px-3 py-2.5">Tipo</th>
-                  <th className="w-[17%] px-3 py-2.5">Saldo</th>
+                  <th className="w-[17%] px-3 py-2.5 text-[#FFFF00]">Saldo actual</th>
                   <th className="w-[12%] px-3 py-2.5">Ancla</th>
                   <th className="w-[14%] px-3 py-2.5">Pendiente</th>
                   <th className="w-[14%] px-3 py-2.5">Conciliar</th>
