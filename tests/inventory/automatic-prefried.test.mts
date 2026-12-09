@@ -33,6 +33,10 @@ test('automatic prefried consumption uses physical stock once and preserves mast
    "delete from order_items;delete from orders;");
   await db.exec(readFileSync('supabase/migrations/20261208193605_inventory_raw_consumption_on_ready_v1.sql','utf8'));
   await db.exec(readFileSync(migration,'utf8'));
+  await db.exec(readFileSync('tests/inventory/fixtures/capacity-base-existing.sql','utf8'));
+  await db.exec('create or replace function app_private.inventory_item_capacity_v1(bigint,timestamptz,bigint)returns jsonb language sql as $$select app_private.inventory_item_capacity_base_v1($1,$2,$3)$$;');
+  await db.exec(readFileSync('tests/inventory/fixtures/reporting-test-support.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261209150549_inventory_protect_pending_prefried_commitments_v1.sql','utf8'));
   await db.exec("create trigger inventory_order_sale_cutover_v1 after update of status on orders for each row execute function app_private.inventory_order_sale_cutover_trigger_v1();");
   const one=async<T=unknown,>(sql:string,args:unknown[]=[]) => (await db.query<{v:T}>(sql,args)).rows[0]?.v;
   const auth=async()=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[admin]);await db.exec('set role authenticated');};
@@ -51,6 +55,74 @@ test('automatic prefried consumption uses physical stock once and preserves mast
   const stock=async(id:number)=>Number(await one('select current_stock_units as v from inventory_items where id=$1',[id]));
   const used=async(id:number)=>{await db.exec('reset role');const v=await one<any[]>('select app_private.inventory_auto_prefried_used_v1($1)as v',[id]);await auth();return v;};
   const preview=async(id:number)=>await one<any>('select inventory_preview_order_commitment_v1($1)as v',[id]);
+  const reserve=async(qty:number,status='draft',days=3)=>{
+   const id=await order([[4,qty]]);
+   await db.exec('reset role');
+   await db.query("update inventory_planned_flows set status=$2,effective_at=now()+make_interval(days=>$3::int) where order_id=$1",[id,status,days]);
+   await auth();return id;
+  };
+  await t.test('11 on hand minus 3 scheduled draft services means 8 free in report, preview and consumption',async()=>{
+   await reset(0,11);const scheduled=await reserve(3);
+   await db.exec('reset role');
+   await db.query("insert into inventory_movements(inventory_item_id,movement_type,quantity_units,reason_code,operation_id)values(4,'opening_in',11,'opening_balance',$1)",[randomUUID()]);
+   await auth();
+   const report=await one<any>('select inventory_reporting_workspace_v1(10)as v');
+   const item=report.items.find((i:any)=>i.id===4);
+   assert.equal(item.stock_units,11);assert.equal(item.commitment_units,3);assert.equal(item.commitment_count,1);
+   assert.equal(item.available_without_incoming_units,8);
+   assert.equal(report.projection_events.filter((e:any)=>e.order_id===scheduled).length,1);
+   const fried=await order([[1,10]]);
+   const p=await preview(fried);assert.equal(p.automatic_prefried_preview[0].prefried_quantity_units,8);
+   await state(fried,'ready');assert.equal(await stock(4),3);assert.equal(await stock(1),-50);
+   await state(fried,'delivered');assert.equal(await stock(4),3);
+   await state(scheduled,'delivered');assert.equal(await stock(4),0);
+  });
+  await t.test('both draft and active commitments within 10 days are protected; closed and distant ones are not',async()=>{
+   for(const [status,days,remaining] of [['draft',3,3],['active',3,3],['draft',-1,3],['active',11,0],['draft',11,0],['cancelled',3,0],['fulfilled',3,0]] as const){
+    await reset(0,11);await reserve(3,status,days);const id=await order([[1,11]]);
+    await state(id,'ready');assert.equal(await stock(4),remaining,`${status} at ${days} days`);
+    await state(id,'delivered');assert.equal(await stock(4),remaining);
+   }
+  });
+  await t.test('future receipts cannot fund a physical fallback and own direct prefried demand is held once',async()=>{
+   await reset(0,11);await reserve(3);
+   await db.exec('reset role');
+   await db.exec("insert into inventory_planned_flows(inventory_item_id,flow_type,quantity_units,effective_at,status)values(4,'expected_receipt',20,now()+interval '1 day','active')");await auth();
+   const mixed=await order([[1,10],[4,2]]);
+   const p=await preview(mixed);assert.equal(p.automatic_prefried_preview[0].prefried_quantity_units,6);
+   await state(mixed,'ready');assert.equal(await stock(4),5);assert.equal(await stock(1),-100);
+   await state(mixed,'delivered');assert.equal(await stock(4),3);
+  });
+  await t.test('report separates nearby scheduled commitments from distant ones and cancellation releases only that commitment',async()=>{
+   await reset(0,11);const nearby=await reserve(3);await reserve(2,'active',12);await reserve(4,'draft',12);
+   await db.exec('reset role');
+   await db.query("insert into inventory_movements(inventory_item_id,movement_type,quantity_units,reason_code,operation_id)values(4,'opening_in',11,'opening_balance',$1)",[randomUUID()]);await auth();
+   let report=await one<any>('select inventory_reporting_workspace_v1(10)as v');
+   let item=report.items.find((i:any)=>i.id===4);
+   assert.equal(item.commitment_units,3);assert.equal(item.outside_horizon_commitment_units,6);
+   assert.equal(item.available_without_incoming_units,8);
+   await state(nearby,'cancelled');
+   // This fixture installs the sale trigger, not the separate order-reservation trigger.
+   await db.exec('reset role');await one("select app_private.inventory_close_order_commitments_v1($1,'cancelled',$2)as v",[nearby,admin]);await auth();
+   report=await one<any>('select inventory_reporting_workspace_v1(10)as v');item=report.items.find((i:any)=>i.id===4);
+   assert.equal(item.commitment_units,0);assert.equal(item.available_without_incoming_units,11);assert.equal(await stock(4),11);
+  });
+  await t.test('event dispatch holds and newly counted shortages also limit physical fallback',async()=>{
+   await reset(0,11);await reserve(3);
+   await db.exec('reset role');
+   await db.exec("insert into inventory_planned_flows(inventory_item_id,flow_type,quantity_units,effective_at,status)values(4,'event_dispatch',2,now(),'active')");await auth();
+   const id=await order([[1,10]]);assert.equal((await preview(id)).automatic_prefried_preview[0].prefried_quantity_units,6);
+   await db.exec('reset role');await db.exec('update inventory_items set current_stock_units=7 where id=4');await auth();
+   await state(id,'ready');assert.equal(await stock(4),5);assert.equal(await stock(1),-200);
+  });
+  await t.test('a new commitment after preview is respected at ready and excess commitments never consume reserved stock',async()=>{
+   await reset(0,11);const id=await order([[1,11]]);
+   assert.equal((await preview(id)).automatic_prefried_preview[0].prefried_quantity_units,11);
+   await reserve(3);await state(id,'ready');assert.equal(await stock(4),3);
+   await reset(0,2);await reserve(3);const noFree=await order();
+   assert.equal((await preview(noFree)).automatic_prefried_preview.length,0);
+   await state(noFree,'ready');assert.equal(await stock(4),2);assert.equal(await stock(1),-25);
+  });
   await t.test('zero raw uses prefried at ready, shows preview and creates master follow-up',async()=>{
    await reset();const id=await order();const p=await preview(id);
    assert.equal(p.automatic_prefried_preview[0].raw_quantity_units,25);assert.equal(p.automatic_prefried_used.length,0);

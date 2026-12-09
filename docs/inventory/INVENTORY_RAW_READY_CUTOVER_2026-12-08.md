@@ -104,3 +104,32 @@ de -30 UND permanece en el padre, pero no se muestra como referencia del hijo.
 Separar esa comparación original de los movimientos posteriores y decidir si
 la aceptación debe condicionar el saldo es un cambio distinto; esta migración
 no altera dicho comportamiento ni reescribe los conteos existentes.
+
+## Corrección del 9 de diciembre: prefritos comprometidos y lectura consistente
+
+Migración: `20261209150549_inventory_protect_pending_prefried_commitments_v1.sql`.
+
+La auditoría de minis encontró 11 servicios físicos y 3 agendados en la orden
+4098 para el 12 de diciembre. La capacidad canónica mostraba correctamente 8
+libres, pero el consumo automático y el resumen de compromisos solo incluían
+flujos `active`: omitían el compromiso agendado que seguía en estado `draft`.
+No había consumos automáticos posteriores al conteo INV-0573 en esa auditoría.
+
+- El consumo automático reutiliza `inventory_item_capacity_base_v1` sin entradas,
+  excluyendo la propia orden. Protege `draft` y `active` dentro de los 10 días,
+  así como otros apartados que ya considera esa función. No reserva inventario
+  para eventos a más de 10 días ni suma mercancía que todavía no llegó.
+- La demanda directa de prefritos de la propia orden se aparta una sola vez,
+  además de los compromisos de otras órdenes. Se recalcula bajo los bloqueos
+  existentes al consumir, no se confía en la vista previa anterior.
+- `inventory_reporting_workspace_v1` incluye esos mismos compromisos próximos
+  en sus cantidades, contadores y eventos. Los lejanos se muestran por separado.
+- Máster ve Existencia / Comprometidos / Libres con sus unidades en las tarjetas;
+  las tablas de Máster y Administración explicitan horizonte y reposiciones.
+- No se actualizan saldos, movimientos históricos, conteos ni órdenes. Se conserva
+  el consumo idempotente y el funcionamiento no bloqueante cuando falta mercancía.
+
+Pruebas ejecutables en `automatic-prefried.test.mts` y `stock-breakdown-ui.test.mts`:
+11 existentes / 3 agendados / 8 libres; estados y horizonte; reposición futura;
+venta mixta; nuevos compromisos después de la vista previa; cancelación; faltantes
+detectados por conteo; apartados de eventos; entrega posterior sin doble descuento.

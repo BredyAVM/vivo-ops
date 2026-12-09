@@ -152,8 +152,8 @@ export default function InventoryGeneralOverviewClient({
                   <th className="px-4 py-3">Ítem</th>
                   <th className="px-4 py-3">Estado</th>
                   <th className="px-4 py-3">Existencia</th>
-                  <th className="px-4 py-3">Comprometido</th>
-                  <th className="px-4 py-3">Libre hoy</th>
+                  <th className="px-4 py-3">Comprometidos · {workspace.horizon_days} días</th>
+                  <th className="px-4 py-3">Libres · sin reposición</th>
                   <th className="px-4 py-3">Reposición</th>
                   <th className="px-4 py-3">Mínimo / objetivo</th>
                   <th className="px-4 py-3">Último conteo</th>
@@ -171,11 +171,11 @@ export default function InventoryGeneralOverviewClient({
                     <td className="px-4 py-4 font-semibold text-white">{quantity(item.stock_units)} {item.unit_name}</td>
                     <td className="px-4 py-4">
                       <div className="font-semibold text-violet-100">{quantity(item.commitment_units)} {item.unit_name}</div>
-                      <div className="mt-1 text-xs text-[#777784]">{item.commitment_count} compromiso(s)</div>
+                      <div className="mt-1 text-xs text-[#777784]">{item.commitment_count} compromiso(s) · aún no descontados</div>
                     </td>
                     <td className="px-4 py-4">
                       <div className="font-semibold text-white">{quantity(item.available_without_incoming_units)} {item.unit_name}</div>
-                      {item.depends_on_incoming ? <div className="mt-1 text-xs text-amber-200">La proyección usa reposición</div> : null}
+                      {item.depends_on_incoming ? <div className="mt-1 text-xs text-amber-200">La reposición no está incluida aquí</div> : null}
                     </td>
                     <td className="px-4 py-4">
                       <div className="font-semibold text-emerald-100">{quantity(item.incoming_units)} {item.unit_name}</div>

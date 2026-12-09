@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import InventoryStockBreakdown from '@/components/orders/InventoryStockBreakdown';
 import {
   inventoryCountFolio,
   inventoryCountKindLabels,
@@ -665,13 +666,11 @@ export default function MasterInventoryClient({
                       <div className="font-semibold text-white">{item.name}</div>
                       <div className="mt-1 text-xs text-[#8F8F9C]">{groupLabels[item.inventoryGroup] ?? item.inventoryGroup}</div>
                     </div>
-                    <span className={`shrink-0 text-sm font-black ${inventoryValueClass(item.availableWithoutIncomingUnits, item.dependsOnIncoming)}`}>
-                      {item.availableWithoutIncomingUnits == null ? '—' : formatQuantity(item.availableWithoutIncomingUnits)}
-                    </span>
                   </div>
+                  <InventoryStockBreakdown stock={item.currentStockUnits} committed={item.commitmentUnits} free={item.availableWithoutIncomingUnits} unit={item.unitName} />
                   <div className="mt-2 text-xs leading-5 text-[#A6A6B2]">
                     {item.dependsOnIncoming
-                      ? 'Este saldo depende de una entrada o producción esperada.'
+                      ? 'La proyección mejora con reposición; no está incluida en los libres.'
                       : item.commitmentUnits > 0
                         ? `${formatQuantity(item.commitmentUnits)} ${item.unitName} comprometidos.`
                         : 'Está dentro o por debajo del umbral configurado.'}
@@ -1145,10 +1144,10 @@ export default function MasterInventoryClient({
                     <thead className="bg-[#14141B] text-[10px] uppercase tracking-wide text-[#858591]">
                       <tr>
                         <th className="px-4 py-2">Producto</th>
-                        <th className="px-4 py-2 text-right">Sistema</th>
-                        <th className="px-4 py-2 text-right">Pedidos 10 días</th>
+                        <th className="px-4 py-2 text-right">Existencia</th>
+                        <th className="px-4 py-2 text-right">Comprometidos · 10 días</th>
+                        <th className="px-4 py-2 text-right">Libres · sin reposición</th>
                         <th className="px-4 py-2 text-right">Pedidos &gt;10 días</th>
-                        <th className="px-4 py-2 text-right">Libre 10 días</th>
                         <th className="px-4 py-2 text-right">Con entradas</th>
                       </tr>
                     </thead>
@@ -1168,8 +1167,8 @@ export default function MasterInventoryClient({
                           </td>
                           <td className="px-4 py-2.5 text-right font-black text-white">{formatQuantity(item.currentStockUnits)} <span className="text-[11px] font-normal text-[#858591]">{item.unitName}</span></td>
                           <td className="px-4 py-2.5 text-right text-violet-200">{formatQuantity(item.commitmentUnits)} <span className="text-[11px] text-[#858591]">{item.unitName}</span></td>
-                          <td className="px-4 py-2.5 text-right text-[#B8B8C4]">{formatQuantity(item.laterCommitmentUnits)} <span className="text-[11px] text-[#858591]">{item.unitName}</span></td>
                           <td className={`px-4 py-2.5 text-right font-black ${inventoryValueClass(item.availableWithoutIncomingUnits)}`}>{item.availableWithoutIncomingUnits == null ? '—' : `${formatQuantity(item.availableWithoutIncomingUnits)} ${item.unitName}`}</td>
+                          <td className="px-4 py-2.5 text-right text-[#B8B8C4]">{formatQuantity(item.laterCommitmentUnits)} <span className="text-[11px] text-[#858591]">{item.unitName}</span></td>
                           <td className={`px-4 py-2.5 text-right font-black ${inventoryValueClass(item.projectedAvailableUnits, item.dependsOnIncoming)}`}>
                             {item.projectedAvailableUnits == null ? '—' : `${formatQuantity(item.projectedAvailableUnits)} ${item.unitName}`}
                             {item.dependsOnIncoming ? <div className="text-[10px] font-semibold text-amber-300">USA REPOSICIÓN</div> : null}
@@ -1184,7 +1183,7 @@ export default function MasterInventoryClient({
             {stockSections.length === 0 ? <div className="rounded-xl border border-dashed border-[#343444] p-6 text-center text-sm text-[#858591]">No hay productos para este filtro.</div> : null}
           </div>
           <p className="mt-3 text-xs leading-5 text-[#858591]">
-            Libre 10 días: lo que queda después de los pedidos próximos, sin sumar reposiciones. Con entradas: proyección que sí suma las entradas y producciones esperadas.
+            Existencia: saldo físico registrado. Comprometidos: pedidos pendientes en los próximos 10 días, aún no descontados. Libres: lo utilizable sin afectar esos pedidos ni otros apartados. Los pedidos a más de 10 días no se apartan todavía. Con entradas: proyección que suma reposiciones esperadas.
           </p>
         </div>
         ) : null}
