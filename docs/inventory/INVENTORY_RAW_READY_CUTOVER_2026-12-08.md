@@ -133,3 +133,38 @@ Pruebas ejecutables en `automatic-prefried.test.mts` y `stock-breakdown-ui.test.
 11 existentes / 3 agendados / 8 libres; estados y horizonte; reposición futura;
 venta mixta; nuevos compromisos después de la vista previa; cancelación; faltantes
 detectados por conteo; apartados de eventos; entrega posterior sin doble descuento.
+
+## Planificación de cobertura por fecha (9 de diciembre)
+
+Migración: `20261209151833_inventory_dated_coverage_plan_v1.sql`.
+
+El reporte conserva existencia / comprometidos / libres y añade `coverage_plan`,
+calculado en lectura sobre `inventory_items` e `inventory_planned_flows`, sin
+tablas ni columnas nuevas. Máster lo recibe en la misma consulta que ya usa.
+
+- Horizonte operativo: 10 días en Máster. Un pedido a cinco días se planifica
+  para esa fecha; no se presenta como un faltante físico de hoy.
+- Se consideran compromisos `draft` y `active` aún pendientes y apartados de
+  eventos; no cantidades ya consumidas ni compromisos cancelados o cumplidos.
+- Se suman entradas y producciones activas, con cantidad conocida y llegada
+  anterior o igual a la necesidad. Una reposición tardía no resuelve un déficit
+  previo. Las vencidas se excluyen y se señala que hay que confirmar o reprogramar.
+- La primera necesidad muestra cantidad y fecha en Caracas. El detalle muestra
+  incrementos adicionales en fechas posteriores, demanda acumulada y entradas
+  hasta cada fecha. El total es el déficit máximo, no la suma repetida del déficit.
+- “Cubierto con entradas previstas” es una proyección condicional, no existencia.
+  Las conversiones entre ítems (crudos/prefritos y bases/porciones) se mantienen
+  separadas hasta registrarse: no se promete el mismo insumo para dos destinos.
+- Se puede abrir “Programar entrada” desde un ítem pendiente, con el ítem ya
+  seleccionado. No crea automáticamente una expectativa ni toca un pedido.
+- El helper es privado, invocador y sin acceso directo a roles de aplicación.
+  Solo lo expone el reporte existente, que requiere rol admin o master.
+
+No se modifican reglas comerciales, bloqueos manuales, consumo, saldos, conteos
+ni notificaciones persistidas. No se bloquea aprobar, preparar o entregar.
+
+Pruebas: `coverage-plan.test.mts` ejecuta la función y el reporte completos,
+incluyendo más de 500 eventos (el límite visual no recorta el cálculo), llegadas
+puntuales/tardías/vencidas, servicios fraccionarios, compromisos fuera del
+horizonte y permisos. `coverage-plan-ui.test.mts` prueba cantidades, fechas,
+mensajes, datos inválidos y la conexión con las dos vistas de Máster.

@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import InventoryStockBreakdown from '@/components/orders/InventoryStockBreakdown';
+import InventoryCoverageNotice from '@/components/orders/InventoryCoverageNotice';
+import { inventoryCoveragePriority, type InventoryCoveragePlan } from '@/lib/inventory/coverage-plan';
 import {
   inventoryCountFolio,
   inventoryCountKindLabels,
@@ -25,6 +27,7 @@ export type MasterInventoryItem = {
   unitName: string;
   inventoryGroup: string;
   currentStockUnits: number;
+  coveragePlan?: InventoryCoveragePlan | null;
   commitmentUnits: number;
   commitmentCount: number;
   laterCommitmentUnits: number;
@@ -179,11 +182,7 @@ function inventoryValueClass(value: number | null, warning = false) {
 }
 
 function inventoryRiskRank(item: MasterInventoryItem) {
-  if (item.projectedAvailableUnits != null && item.projectedAvailableUnits < -0.005) return 4;
-  if (item.availableWithoutIncomingUnits != null && item.availableWithoutIncomingUnits < -0.005) return 3;
-  if (item.dependsOnIncoming) return 2;
-  if (item.isLowStock) return 1;
-  return 0;
+  return inventoryCoveragePriority(item.coveragePlan, item.isLowStock);
 }
 
 function countItemSummary(count: MasterInventoryCount) {
@@ -262,11 +261,14 @@ export default function MasterInventoryClient({
     .sort((left, right) => new Date(left.submittedAt ?? left.createdAt).getTime() - new Date(right.submittedAt ?? right.createdAt).getTime());
   const recentCounts = counts.filter((count) => !['open', 'submitted'].includes(count.status)).slice(0, 12);
   const lowStockCount = items.filter((item) => item.isLowStock).length;
-  const dependsOnIncomingCount = items.filter((item) => item.dependsOnIncoming).length;
+  const dependsOnIncomingCount = items.filter((item) => item.coveragePlan?.status === 'covered_with_incoming').length;
+  const needsCoverageCount = items.filter((item) => item.coveragePlan?.status === 'needs_coverage').length;
   const attentionItems = useMemo(
     () => [...items]
       .filter((item) => inventoryRiskRank(item) > 0)
-      .sort((left, right) => inventoryRiskRank(right) - inventoryRiskRank(left) || left.name.localeCompare(right.name, 'es'))
+      .sort((left, right) => inventoryRiskRank(right) - inventoryRiskRank(left)
+        || (left.coveragePlan?.firstNeedAt ?? '9999').localeCompare(right.coveragePlan?.firstNeedAt ?? '9999')
+        || left.name.localeCompare(right.name, 'es'))
       .slice(0, 8),
     [items],
   );
@@ -614,7 +616,7 @@ export default function MasterInventoryClient({
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <SummaryCard label="Ítems operativos" value={items.length} detail={dependsOnIncomingCount ? `${dependsOnIncomingCount} dependen de reposición` : 'sin dependencia de reposición'} tone={dependsOnIncomingCount ? 'warning' : 'default'} />
+        <SummaryCard label="Por cubrir · 10 días" value={needsCoverageCount} detail={`${dependsOnIncomingCount} ítems cubiertos con entradas previstas`} tone={needsCoverageCount ? 'warning' : 'default'} />
         <SummaryCard label="Esperando a Cocina" value={waitingKitchen.length} detail="solicitudes abiertas" tone={waitingKitchen.length ? 'warning' : 'default'} />
         <SummaryCard label="Esperando a Máster" value={waitingMaster.length} detail="reportes por decidir" tone={waitingMaster.length ? 'danger' : 'default'} />
         <SummaryCard label="Stock bajo" value={lowStockCount} detail="según umbral configurado" tone={lowStockCount ? 'warning' : 'default'} />
@@ -653,8 +655,8 @@ export default function MasterInventoryClient({
           <section className="rounded-2xl border border-[#292938] bg-[#111117] p-4 sm:p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold">Productos que conviene revisar</h2>
-                <p className="mt-1 text-sm leading-6 text-[#A6A6B2]">Ordenados por riesgo de compromisos, reposición y umbral.</p>
+                <h2 className="text-lg font-bold">Qué cubrir y para cuándo</h2>
+                <p className="mt-1 text-sm leading-6 text-[#A6A6B2]">Próximos 10 días. Primero las fechas por cubrir; después reposiciones y stock bajo. No bloquea órdenes.</p>
               </div>
               <button type="button" onClick={() => showView('stock')} className="shrink-0 text-xs font-bold text-[#FEEF00] hover:underline">Ver todos</button>
             </div>
@@ -669,15 +671,14 @@ export default function MasterInventoryClient({
                   </div>
                   <InventoryStockBreakdown stock={item.currentStockUnits} committed={item.commitmentUnits} free={item.availableWithoutIncomingUnits} unit={item.unitName} />
                   <div className="mt-2 text-xs leading-5 text-[#A6A6B2]">
-                    {item.dependsOnIncoming
-                      ? 'La proyección mejora con reposición; no está incluida en los libres.'
-                      : item.commitmentUnits > 0
-                        ? `${formatQuantity(item.commitmentUnits)} ${item.unitName} comprometidos.`
-                        : 'Está dentro o por debajo del umbral configurado.'}
+                    <InventoryCoverageNotice plan={item.coveragePlan} unit={item.unitName} />
+                    {item.inventoryGroup === 'raw' && item.coveragePlan?.status === 'needs_coverage' ? <div className="mt-1 text-[10px]">Necesidad en crudo. Los prefritos libres se evalúan al preparar, sin sumarlos dos veces.</div> : null}
+                    {item.isLowStock ? <div className="mt-1 text-[10px]">Existencia actual en el umbral o por debajo.</div> : null}
                   </div>
+                  {item.coveragePlan?.status === 'needs_coverage' ? <button type="button" onClick={() => { setReceiptItemId(String(item.id)); showView('supplies'); }} className="mt-2 text-xs font-semibold text-[#FEEF00] hover:underline">Programar entrada</button> : null}
                 </article>
               )) : (
-                <div className="sm:col-span-2 rounded-xl border border-dashed border-emerald-300/20 px-4 py-5 text-sm text-emerald-100">No hay existencias en riesgo dentro del horizonte.</div>
+                <div className="sm:col-span-2 rounded-xl border border-dashed border-emerald-300/20 px-4 py-5 text-sm text-emerald-100">No hay cantidades pendientes por cubrir ni avisos de reposición dentro del horizonte.</div>
               )}
             </div>
           </section>
@@ -1148,7 +1149,7 @@ export default function MasterInventoryClient({
                         <th className="px-4 py-2 text-right">Comprometidos · 10 días</th>
                         <th className="px-4 py-2 text-right">Libres · sin reposición</th>
                         <th className="px-4 py-2 text-right">Pedidos &gt;10 días</th>
-                        <th className="px-4 py-2 text-right">Con entradas</th>
+                        <th className="px-4 py-2">Cobertura por fecha</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#242433]">
@@ -1169,9 +1170,8 @@ export default function MasterInventoryClient({
                           <td className="px-4 py-2.5 text-right text-violet-200">{formatQuantity(item.commitmentUnits)} <span className="text-[11px] text-[#858591]">{item.unitName}</span></td>
                           <td className={`px-4 py-2.5 text-right font-black ${inventoryValueClass(item.availableWithoutIncomingUnits)}`}>{item.availableWithoutIncomingUnits == null ? '—' : `${formatQuantity(item.availableWithoutIncomingUnits)} ${item.unitName}`}</td>
                           <td className="px-4 py-2.5 text-right text-[#B8B8C4]">{formatQuantity(item.laterCommitmentUnits)} <span className="text-[11px] text-[#858591]">{item.unitName}</span></td>
-                          <td className={`px-4 py-2.5 text-right font-black ${inventoryValueClass(item.projectedAvailableUnits, item.dependsOnIncoming)}`}>
-                            {item.projectedAvailableUnits == null ? '—' : `${formatQuantity(item.projectedAvailableUnits)} ${item.unitName}`}
-                            {item.dependsOnIncoming ? <div className="text-[10px] font-semibold text-amber-300">USA REPOSICIÓN</div> : null}
+                          <td className="min-w-[220px] px-4 py-2.5">
+                            <InventoryCoverageNotice plan={item.coveragePlan} unit={item.unitName} />
                           </td>
                         </tr>
                       ))}
@@ -1183,7 +1183,7 @@ export default function MasterInventoryClient({
             {stockSections.length === 0 ? <div className="rounded-xl border border-dashed border-[#343444] p-6 text-center text-sm text-[#858591]">No hay productos para este filtro.</div> : null}
           </div>
           <p className="mt-3 text-xs leading-5 text-[#858591]">
-            Existencia: saldo físico registrado. Comprometidos: pedidos pendientes en los próximos 10 días, aún no descontados. Libres: lo utilizable sin afectar esos pedidos ni otros apartados. Los pedidos a más de 10 días no se apartan todavía. Con entradas: proyección que suma reposiciones esperadas.
+            Existencia: saldo físico registrado. Comprometidos: pedidos pendientes en los próximos 10 días, aún no descontados. Libres: sin sumar reposiciones. Cobertura: lo pendiente por recibir o preparar antes de cada pedido; las entradas previstas no son existencia física. Cada ítem se planifica por separado, sin sumar conversiones aún no realizadas. Los pedidos a más de 10 días no se apartan todavía.
           </p>
         </div>
         ) : null}

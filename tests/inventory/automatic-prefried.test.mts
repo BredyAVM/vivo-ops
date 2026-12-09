@@ -37,6 +37,7 @@ test('automatic prefried consumption uses physical stock once and preserves mast
   await db.exec('create or replace function app_private.inventory_item_capacity_v1(bigint,timestamptz,bigint)returns jsonb language sql as $$select app_private.inventory_item_capacity_base_v1($1,$2,$3)$$;');
   await db.exec(readFileSync('tests/inventory/fixtures/reporting-test-support.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/20261209150549_inventory_protect_pending_prefried_commitments_v1.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261209151833_inventory_dated_coverage_plan_v1.sql','utf8'));
   await db.exec("create trigger inventory_order_sale_cutover_v1 after update of status on orders for each row execute function app_private.inventory_order_sale_cutover_trigger_v1();");
   const one=async<T=unknown,>(sql:string,args:unknown[]=[]) => (await db.query<{v:T}>(sql,args)).rows[0]?.v;
   const auth=async()=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[admin]);await db.exec('set role authenticated');};

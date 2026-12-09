@@ -3,6 +3,7 @@ import { unstable_noStore as noStore } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getAuthContext, isMasterOrAdminRole, resolveHomePath } from '@/lib/auth';
 import { inventoryDisplayText, inventoryUnitLabel } from '@/app/app/inventory/display';
+import { mapInventoryCoveragePlan } from '@/lib/inventory/coverage-plan';
 import MasterInventoryClient, {
   type MasterInventoryAlert,
   type MasterInventoryCount,
@@ -32,6 +33,7 @@ type InventoryItemRow = {
   inventory_group: string;
   initialized: boolean;
   stock_units: number | string | null;
+  coverage_plan?: unknown;
   commitment_units: number | string;
   commitment_count: number | string;
   outside_horizon_commitment_units: number | string;
@@ -265,6 +267,7 @@ export default async function MasterInventoryPage({ searchParams }: { searchPara
         unitName: inventoryUnitLabel(item.unit_name),
         inventoryGroup: item.inventory_group,
         currentStockUnits: stock,
+        coveragePlan: mapInventoryCoveragePlan(item.coverage_plan),
         commitmentUnits: Number(item.commitment_units ?? 0),
         commitmentCount: Number(item.commitment_count ?? 0),
         laterCommitmentUnits: Number(item.outside_horizon_commitment_units ?? 0),
