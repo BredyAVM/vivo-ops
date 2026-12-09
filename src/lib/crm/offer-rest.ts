@@ -1,15 +1,16 @@
-export type OfferRestMode = 'none' | 'days' | 'dates' | 'previous_month';
+export type OfferRestMode = 'none' | 'days' | 'dates' | 'previous_month' | 'previous_list';
 
 export type OfferRestInput = {
   offerRestMode?: OfferRestMode;
   offerRestDays?: number | null;
+  offerRestListId?: number | null;
   offerRestFrom?: string;
   offerRestTo?: string;
 };
 
 export function readOfferRestMode(rules: Record<string, unknown>): OfferRestMode {
   const mode = rules.offer_rest_mode;
-  return mode === 'none' || mode === 'days' || mode === 'dates' ? mode : 'previous_month';
+  return mode === 'none' || mode === 'days' || mode === 'dates' || mode === 'previous_list' ? mode : 'previous_month';
 }
 
 function strictDate(value: unknown): string {
@@ -24,7 +25,13 @@ function strictDate(value: unknown): string {
 
 export function offerRestRules(input: OfferRestInput) {
   const mode = input.offerRestMode ?? 'previous_month'; // Older callers retain the existing policy.
-  if (!['none', 'days', 'dates', 'previous_month'].includes(mode)) throw new Error('Selecciona un tipo válido de descanso.');
+  if (!['none', 'days', 'dates', 'previous_month', 'previous_list'].includes(mode)) throw new Error('Selecciona un tipo válido de descanso.');
+  if (mode === 'previous_list') {
+    if (!Number.isSafeInteger(input.offerRestListId) || Number(input.offerRestListId) <= 0) {
+      throw new Error('Selecciona la lista publicada del mes anterior.');
+    }
+    return { offer_rest_mode: mode, offer_rest_list_id: input.offerRestListId, offer_rest_days: null, offer_rest_from: '', offer_rest_to: '' };
+  }
   let days: number | null = null;
   let from = '';
   let to = '';
@@ -45,6 +52,7 @@ export function offerRestRules(input: OfferRestInput) {
 export function offerRestLabel(rules: Record<string, unknown>, startsAt: string | null): string | null {
   const mode = readOfferRestMode(rules);
   if (mode === 'none') return null;
+  if (mode === 'previous_list') return 'Se excluye a quienes figuraron en la lista seleccionada del mes anterior, incluso sin contacto.';
   if (mode === 'days') return `Sin propuesta de jugada en los ${Number(rules.offer_rest_days)} días anteriores al inicio`;
   if (mode === 'dates') {
     const display = (value: unknown) => String(value ?? '').split('-').reverse().join('/');

@@ -485,6 +485,12 @@ function PlayDefinitionForm({
   const [lastGiftTo, setLastGiftTo] = useState(play ? monthInput(stringValue(rules.last_gift_to)) : '');
   const [includeNeverGifted, setIncludeNeverGifted] = useState(play ? rules.include_never_gifted !== false : true);
   const [offerRestMode, setOfferRestMode] = useState<OfferRestMode>(() => play ? readOfferRestMode(rules) : 'days');
+  const [offerRestListId, setOfferRestListId] = useState(Number(rules.offer_rest_list_id ?? play?.copiedFromPlayId ?? 0));
+  const previousMonth = /^\d{4}-\d{2}-\d{2}$/.test(startsOn)
+    ? new Date(Date.UTC(Number(startsOn.slice(0, 4)), Number(startsOn.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7) : '';
+  const previousLists = plays.filter(item => item.activatedAt && item.startsAt && playDateInput(item.startsAt).slice(0, 7) === previousMonth);
+  const selectedPriorList = previousLists.find(item => item.id === offerRestListId)
+    ?? (offerRestListId ? previousLists.find(item => item.id === play?.copiedFromPlayId) : undefined);
   const [offerRestDays, setOfferRestDays] = useState(String(rules.offer_rest_days ?? 30));
   const [offerRestFrom, setOfferRestFrom] = useState(stringValue(rules.offer_rest_from));
   const [offerRestTo, setOfferRestTo] = useState(stringValue(rules.offer_rest_to));
@@ -673,6 +679,7 @@ function PlayDefinitionForm({
       lastGiftTo: monthEnd(lastGiftTo),
       includeNeverGifted,
       offerRestMode,
+      offerRestListId: offerRestMode === 'previous_list' ? selectedPriorList?.id : null,
       offerRestDays: offerRestMode === 'days' ? Number(offerRestDays) : null,
       offerRestFrom,
       offerRestTo,
@@ -1132,17 +1139,25 @@ function PlayDefinitionForm({
             <p className="mt-0.5 text-[10px] text-[#9B9BA7]">Deja un campo vacío cuando no quieras usar ese límite.</p>
           </div>
           <div className="mb-3 rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-3">
-            <h4 className="text-[11px] font-semibold text-amber-100">Descanso entre propuestas</h4>
-            <p className="mt-1 text-[10px] text-[#9B9BA7]">Excluye a quienes recibieron la propuesta de cualquier jugada durante el período elegido. Un saludo o estar en una lista no cuenta.</p>
+            <h4 className="text-[11px] font-semibold text-amber-100">Participación en jugadas anteriores</h4>
             <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              <Field label="Excluir propuestas anteriores">
+              <Field label="Criterio de exclusión">
                 <select className={inputClass} value={offerRestMode} onChange={(event) => setOfferRestMode(event.target.value as OfferRestMode)}>
                   <option value="none">Sin exclusión por propuestas</option>
                   <option value="days">Cantidad de días</option>
                   <option value="dates">Rango de fechas</option>
                   <option value="previous_month">Mes anterior (regla original)</option>
+                  <option value="previous_list">Figuró en una lista del mes anterior</option>
                 </select>
               </Field>
+              {offerRestMode === 'previous_list' ? (
+                <Field label="Lista publicada del mes anterior">
+                  <select className={inputClass} value={selectedPriorList?.id ?? ''} onChange={event => setOfferRestListId(Number(event.target.value))} required>
+                    <option value="">Selecciona la jugada</option>
+                    {previousLists.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </Field>
+              ) : null}
               {offerRestMode === 'days' ? (
                 <Field label="Días anteriores al inicio" hint="Días completos">
                   <input className={inputClass} type="number" min="1" max="3650" step="1" value={offerRestDays} onChange={(event) => setOfferRestDays(event.target.value)} required />
@@ -1159,7 +1174,7 @@ function PlayDefinitionForm({
                 </>
               ) : null}
             </div>
-            <p className="mt-2 text-[10px] text-amber-100/70">{offerRestMode === 'days' ? `Se revisan los ${offerRestDays || '…'} días completos anteriores al ${startsOn || 'inicio de la jugada'}.` : offerRestMode === 'dates' ? 'Se incluyen ambos días completos, en hora de Venezuela.' : offerRestMode === 'previous_month' ? 'Conserva el mes calendario anterior al inicio de esta jugada.' : 'No se excluye por propuestas previas; las demás condiciones siguen vigentes.'}</p>
+            <p className="mt-2 text-[10px] text-amber-100/70">{offerRestMode === 'previous_list' ? 'Cuenta haber figurado en la lista, incluso si el asesor no llegó a contactar al cliente.' : offerRestMode === 'days' ? `Se revisan los ${offerRestDays || '…'} días completos anteriores al ${startsOn || 'inicio de la jugada'}.` : offerRestMode === 'dates' ? 'Se incluyen ambos días completos, en hora de Venezuela.' : offerRestMode === 'previous_month' ? 'Conserva el mes calendario anterior al inicio de esta jugada.' : 'No se excluye por propuestas previas; las demás condiciones siguen vigentes.'}</p>
           </div>
           <details className="mb-3 rounded-xl border border-sky-400/20 bg-sky-400/[0.04] p-3" open={purchasedProductIds.length > 0}>
             <summary className="cursor-pointer text-[11px] font-semibold text-sky-100">Pedidos con estos productos · {purchasedProductIds.length === 0 ? 'sin filtro' : `${purchasedProductIds.length} seleccionados`}</summary>
