@@ -394,7 +394,7 @@ test('ordinary service instructions do not become extra units or a pack', () => 
   assert.equal(p.detailLines[0].qty, null);
 });
 
-test('the actual Kitchen JSX renders the same corrected quantities and review warnings on screen and ticket', () => {
+function loadKitchenClient() {
   // Render the production component without running effects, auth or mutations.
   // Only framework/service boundaries are stubbed; no alternate JSX fixture.
   const source = readFileSync(new URL('../../src/app/app/kitchen/KitchenClient.tsx', import.meta.url), 'utf8');
@@ -413,6 +413,11 @@ test('the actual Kitchen JSX renders the same corrected quantities and review wa
     return require(name);
   };
   new Function('require', 'module', 'exports', compiled.outputText)(boundaryRequire, loadedModule, loadedModule.exports);
+  return loadedModule.exports.default;
+}
+
+test('the actual Kitchen JSX renders the same corrected quantities and review warnings on screen and ticket', () => {
+  const KitchenClient = loadKitchenClient();
   const order: KitchenOrder = {
     id: 2621, orderNumber: '2621', displayNumber: '2621', status: 'confirmed',
     clientName: 'Prueba Cocina', clientPhone: null, fulfillment: 'delivery', deliveryAddress: null,
@@ -420,7 +425,7 @@ test('the actual Kitchen JSX renders the same corrected quantities and review wa
     sentToKitchenAt: null, kitchenStartedAt: null, readyAt: null, etaMinutes: null,
     items: [{ id: 12035, qty: 3, name: 'Combo Sexy Mix Frito (50 und)', crmPlayName: 'Jugada de prueba', presentation: getKitchenItemPresentation(comboInput(3)) }],
   };
-  const render = () => renderToStaticMarkup(createElement(loadedModule.exports.default, {
+  const render = () => renderToStaticMarkup(createElement(KitchenClient, {
     publicVapidKey: '', fullName: 'Prueba', orders: [order], changeAlerts: [], incidentAlerts: [], inventoryTaskCount: 0,
   }));
   const html = render();
@@ -467,6 +472,67 @@ test('the actual Kitchen JSX renders the same corrected quantities and review wa
   assert.equal((named.match(/>Muérdeme<\/strong>/g) ?? []).length, 2);
   assert.equal((named.match(/Para: Ana/g) ?? []).length, 2);
   assert.equal((named.match(/Loyal septiembre 2026/g) ?? []).length, 2);
+});
+
+function renderOrderNote(notes: string | null) {
+  const order: KitchenOrder = {
+    id: 4636, orderNumber: 'EV-test', displayNumber: '4636', status: 'confirmed',
+    clientName: 'Prueba Cocina', clientPhone: null, fulfillment: 'delivery', deliveryAddress: null,
+    notes, createdAt: '2026-12-09T16:00:00Z', scheduledDate: null, scheduledTime: null,
+    sentToKitchenAt: null, kitchenStartedAt: null, readyAt: null, etaMinutes: null,
+    items: [{ id: 1, qty: 1, name: 'Evento personalizado', crmPlayName: null,
+      presentation: getKitchenItemPresentation({ qty: 1, name: 'Evento personalizado', unitsPerService: 0, notes: null }) }],
+  };
+  const before = structuredClone(order);
+  const html = renderToStaticMarkup(createElement(loadKitchenClient(), {
+    publicVapidKey: '', fullName: 'Prueba', orders: [order], changeAlerts: [], incidentAlerts: [], inventoryTaskCount: 0,
+  }));
+  assert.deepEqual(order, before, 'rendering must not change the saved order');
+  return html;
+}
+
+test('order 4636 packaging note is prominent, complete and before products on screen and ticket', () => {
+  const note = 'Presentar en 60 cajitas portapapas de cartón rotuladas con la marca VIVO Fritos, listas para servir, es decir; que debemos dejarla empacada en cada cajita una pieza por tipo y meter todo en cajas grandes para sus traslado.';
+  const html = renderOrderNote(note);
+  const blocks = [...html.matchAll(/<aside class="kitchen-order-note"[^>]*>[\s\S]*?<\/aside>/g)];
+  const products = [...html.matchAll(/Evento personalizado/g)];
+  assert.equal(blocks.length, 2, 'one note on the ticket and one on screen');
+  assert.equal(products.length, 2);
+  assert.ok(blocks[0].index! < products[0].index!, 'ticket note precedes its products');
+  assert.ok(blocks[1].index! < products[1].index!, 'screen note precedes its products');
+  for (const block of blocks) {
+    assert.match(block[0], /role="note" aria-label="Nota importante de la orden 4636"/);
+    assert.match(block[0], /NOTA IMPORTANTE/);
+    assert.match(block[0], /Revisar antes de preparar y empacar/);
+    assert.ok(block[0].includes(note));
+    assert.doesNotMatch(block[0], /<button|<details|hidden|line-clamp|truncate/);
+  }
+  assert.equal(html.split(note).length - 1, 2);
+});
+
+test('empty order notes do not create warning boxes or headings', () => {
+  for (const note of [null, '', '  \n\t  ']) {
+    assert.doesNotMatch(renderOrderNote(note), /kitchen-order-note|NOTA IMPORTANTE/);
+  }
+});
+
+test('multiline and long notes retain all text and HTML stays inert', () => {
+  const note = `60 cajitas\nUna pieza de cada tipo\n${'Empaque'.repeat(100)}\n<script>alert("x")</script>`;
+  const html = renderOrderNote(note);
+  assert.equal(html.split('60 cajitas\nUna pieza de cada tipo\n').length - 1, 2);
+  assert.equal(html.split('Empaque'.repeat(100)).length - 1, 2);
+  assert.equal(html.split('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;').length - 1, 2);
+  assert.doesNotMatch(html, /<script>/);
+});
+
+test('Kitchen notes preserve line breaks, wrap long words and print with a black border', () => {
+  const css = readFileSync(new URL('../../src/app/app/kitchen/kitchen.css', import.meta.url), 'utf8');
+  const noteText = css.match(/\.kitchen-order-note-text\s*\{([^}]+)\}/)![1];
+  assert.match(noteText, /font-size: 16px/);
+  assert.match(noteText, /white-space: pre-wrap/);
+  assert.match(noteText, /overflow-wrap: anywhere/);
+  assert.doesNotMatch(noteText, /max-height|overflow:\s*hidden|line-clamp/);
+  assert.match(css, /\.kitchen-print-portal \.kitchen-order-note\s*\{[^}]*border: 2px solid #000;[^}]*background: #fff;[^}]*color: #000;/);
 });
 
 test('Kitchen computes once per item on the server and shares it with screen, counter and ticket', () => {

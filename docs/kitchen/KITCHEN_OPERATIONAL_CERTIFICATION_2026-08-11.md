@@ -1,5 +1,24 @@
 # Certificación operativa · Cocina
 
+## Notas importantes de pedido — 2026-12-09
+
+- La nota general guardada (`order.notes`) se muestra completa, sin reinterpretar
+  el empaque, en un bloque «NOTA IMPORTANTE» justo después del encabezado de la
+  orden y antes de los productos. Aplica a cualquier pedido con nota, no solo eventos.
+- Fondo claro de alto contraste, texto de 16 px, saltos de línea conservados y
+  ajuste de palabras largas al ancho móvil. Sin recortes, desplegables ni botones.
+- El ticket lleva la misma nota antes de los productos, con borde negro para
+  impresión térmica. Las notas vacías no generan bloques.
+- Es presentación solamente: no cambia notas guardadas, cantidades, recetas,
+  inventario, estados, ETA ni permisos; tampoco certifica que alguien leyó la nota.
+- `npm.cmd run test:kitchen` comprueba el render real de pantalla/ticket con la
+  instrucción de empaque de la 4636, notas vacías, texto largo, saltos de línea y
+  escape de HTML. Revisar además en el Android instalado y en una impresión física.
+- Validación local: 68 pruebas aprobadas, ESLint y TypeScript de producción sin
+  errores. El componente real de la nota se verificó en Chrome a 320 y 390 px
+  (sin desbordamiento, incluso con palabras largas) y en modo impresión.
+  Esto no sustituye la prueba física del teléfono y la impresora de Cocina.
+
 ## Validación automática
 
 ```powershell

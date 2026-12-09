@@ -48,6 +48,38 @@
   animation: kitchen-enter 180ms ease-out;
 }
 
+.kitchen-order-note {
+  margin: 12px 0;
+  min-width: 0;
+  border: 2px solid #fbbf24;
+  border-left-width: 6px;
+  border-radius: 12px;
+  padding: 12px;
+  background: #fef3c7;
+  color: #451a03;
+}
+
+.kitchen-order-note-title {
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1.4;
+}
+
+.kitchen-order-note-hint {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.kitchen-order-note-text {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .kitchen-print-ticket,
 .kitchen-print-portal {
   display: none;
@@ -98,6 +130,23 @@
   .kitchen-print-portal .kitchen-print-line {
     margin-bottom: 2mm;
     break-inside: avoid;
+  }
+
+  .kitchen-print-portal .kitchen-order-note {
+    margin: 2mm 0;
+    padding: 2mm;
+    border: 2px solid #000;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+  }
+
+  .kitchen-print-portal .kitchen-order-note-title {
+    font-size: 12pt;
+  }
+
+  .kitchen-print-portal .kitchen-order-note-text {
+    font-size: 11pt;
   }
 }
 

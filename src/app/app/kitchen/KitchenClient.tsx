@@ -30,6 +30,19 @@ export type KitchenOrderItem = {
   presentation: KitchenItemPresentation;
 };
 
+// Same saved instruction on screen and ticket; never infer or rewrite packaging.
+function KitchenOrderNote({ notes, orderNumber }: { notes: string | null; orderNumber: string }) {
+  const text = notes?.trim();
+  if (!text) return null;
+  return (
+    <aside className="kitchen-order-note" role="note" aria-label={`Nota importante de la orden ${orderNumber}`}>
+      <div className="kitchen-order-note-title">NOTA IMPORTANTE</div>
+      <div className="kitchen-order-note-hint">Revisar antes de preparar y empacar</div>
+      <p className="kitchen-order-note-text">{text}</p>
+    </aside>
+  );
+}
+
 function KitchenBurgerComanda({ row, print = false }: { row: KitchenTicketRow; print?: boolean }) {
   const ticket = row.item.presentation.burgerTicket!;
   const count = row.quantity;
@@ -1200,6 +1213,7 @@ export default function KitchenClient({
                     <div>{order.clientName}</div>
                     <div>{order.fulfillment === 'delivery' ? 'Delivery' : 'Pickup'} · {scheduleLabel(order)}</div>
                     <div className="kitchen-print-divider" />
+                    <KitchenOrderNote notes={order.notes} orderNumber={order.displayNumber} />
                     {burgerSummary ? <div>{burgerSummary}</div> : null}
                     {ticketRows.map((row) => {
                       const item = row.item;
@@ -1235,7 +1249,6 @@ export default function KitchenClient({
                         </div>
                       );
                     })}
-                    {order.notes?.trim() ? <div><strong>Nota:</strong> {order.notes.trim()}</div> : null}
                     {order.deliveryAddress ? <div><strong>Dirección:</strong> {order.deliveryAddress}</div> : null}
                     {order.etaMinutes ? <div><strong>ETA Cocina:</strong> {order.etaMinutes} min</div> : null}
                     <div className="kitchen-print-divider" />
@@ -1289,6 +1302,8 @@ export default function KitchenClient({
                       </button>
                         </div>
                   </div>
+
+                  <KitchenOrderNote notes={order.notes} orderNumber={order.displayNumber} />
 
                   {latestOrderChange ? (
                     <div className="mt-2 rounded-xl border-2 border-orange-400/80 bg-[#3A1D08] p-2.5 text-orange-50">
@@ -1373,12 +1388,6 @@ export default function KitchenClient({
                             {order.deliveryAddress}
                           </div>
                         ) : null}
-
-                  {order.notes?.trim() ? (
-                    <div className="mt-2 rounded-lg border border-orange-400/30 bg-orange-400/10 px-2.5 py-1.5 text-xs font-semibold text-orange-100">
-                      Nota: {order.notes.trim()}
-                    </div>
-                  ) : null}
 
                         <div className="mt-2 space-y-1.5">
                     {burgerSummary ? <div className="mb-2 text-sm font-semibold text-[#D9D9E3]">{burgerSummary}</div> : null}
