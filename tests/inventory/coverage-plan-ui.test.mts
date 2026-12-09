@@ -37,6 +37,16 @@ test('a negative starting balance is disclosed as a balance review, not a new or
  const p=mapInventoryCoveragePlan({...row,on_hand_units:-70,gaps:[{...row.gaps[0],additional_units:70,demand_through_date:0,incoming_through_date:0}]});
  const html=render(p);assert.match(html,/Revisar saldo actual: -70 UND/);assert.match(html,/no es un pedido nuevo/);
 });
+test('cooked coverage shows raw and free prefried separately, with no fake stock or second reservation',()=>{
+ const p=mapInventoryCoveragePlan({...row,on_hand_units:61,required_units:24,
+  prefried_support:{name:'Mandocas Pre-Fritas',ratio:25,on_hand_services:5,committed_services:1,free_services:4,available_units:100,allocated_units:100},
+  gaps:[{...row.gaps[0],additional_units:24,demand_through_date:185,incoming_through_date:0,prefried_through_date:100}]});
+ const html=render(p);assert.match(html,/Cobertura para fritos/);assert.match(html,/61 UND crudas/);
+ assert.match(html,/4 servicios prefritos libres = 100 UND/);assert.match(html,/5 servicios en existencia − 1 comprometidos/);
+ assert.match(html,/Por cubrir: 24 UND/);assert.match(html,/Cobertura prevista con prefritos: 100 UND/);
+ assert.match(html,/no un descuento ni una reserva adicional/);assert.match(html,/No cubre ventas en crudo/);
+ assert.doesNotMatch(render(mapInventoryCoveragePlan(row)),/Cobertura para fritos/);
+});
 test('future needs rank above thresholds and expected replenishment is informational, not a shortage',()=>{
  assert.equal(inventoryCoveragePriority(mapInventoryCoveragePlan(row),false),4);
  assert.equal(inventoryCoveragePriority(mapInventoryCoveragePlan({...row,status:'covered_with_incoming',required_units:0,gaps:[]}),false),2);

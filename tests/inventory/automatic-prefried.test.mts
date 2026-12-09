@@ -38,12 +38,14 @@ test('automatic prefried consumption uses physical stock once and preserves mast
   await db.exec(readFileSync('tests/inventory/fixtures/reporting-test-support.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/20261209150549_inventory_protect_pending_prefried_commitments_v1.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/20261209151833_inventory_dated_coverage_plan_v1.sql','utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261209153834_inventory_coverage_free_prefried_v1.sql','utf8'));
   await db.exec("create trigger inventory_order_sale_cutover_v1 after update of status on orders for each row execute function app_private.inventory_order_sale_cutover_trigger_v1();");
   const one=async<T=unknown,>(sql:string,args:unknown[]=[]) => (await db.query<{v:T}>(sql,args)).rows[0]?.v;
   const auth=async()=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[admin]);await db.exec('set role authenticated');};
   let seq=100;
   const reset=async(raw=0,pre=2)=>{
    await db.exec('reset role');
+   await db.exec('update product_inventory_links set quantity_units=25 where product_id=1');
    await db.exec("delete from inventory_movements;delete from inventory_planned_flows;delete from order_items;delete from orders;delete from order_timeline_events;delete from order_timeline_event_recipients;delete from test_inventory_issues;update inventory_items set is_active=true;update inventory_recipes set is_active=true;update inventory_recipe_components set quantity_units=25;");
    await db.query('update inventory_items set current_stock_units=case when id=1 then $1::numeric when id=4 then $2::numeric else 20 end',[raw,pre]);await auth();
   };
@@ -62,6 +64,86 @@ test('automatic prefried consumption uses physical stock once and preserves mast
    await db.query("update inventory_planned_flows set status=$2,effective_at=now()+make_interval(days=>$3::int) where order_id=$1",[id,status,days]);
    await auth();return id;
   };
+  const dated=async(lines:number[][],days:number)=>{
+   const id=await order(lines);await db.exec('reset role');
+   await db.query('update inventory_planned_flows set effective_at=now()+make_interval(days=>$2::int) where order_id=$1',[id,days]);
+   await auth();return id;
+  };
+  const coverage=async()=>{
+   await db.exec('reset role');const p=await one<any>('select app_private.inventory_item_coverage_plan_v1(1,10) as v');await auth();return p;
+  };
+  await t.test('coverage: Mandocas 61 raw + 4 free services cover 161 of 185 UND today, not 124 missing',async()=>{
+   await reset(61,4);await db.exec('reset role');await db.exec('update product_inventory_links set quantity_units=1 where product_id=1');await auth();
+   await dated([[1,60]],0);await dated([[1,125]],0);await dated([[1,5]],2);
+   const p=await coverage();assert.equal(p.required_units,29);assert.equal(p.first_need_units,24);
+   assert.equal(p.prefried_support.available_units,100);assert.equal(p.prefried_support.allocated_units,100);
+   assert.deepEqual(p.gaps.map((g:any)=>g.additional_units),[24,5]);
+   assert.equal(p.gaps[0].prefried_through_date,100);
+   assert.equal(await stock(1),61);assert.equal(await stock(4),4);
+   await db.exec('reset role');
+   assert.equal(await one('select count(*)::int as v from inventory_movements'),0);
+   assert.equal((await coverage()).required_units,p.required_units);
+   await db.exec('reset role');await db.exec('update product_inventory_links set quantity_units=25 where product_id=1');await auth();
+  });
+  await t.test('coverage: direct prefried reservations, including the same order, are held once',async()=>{
+   await reset(0,11);await reserve(3);await dated([[1,10],[4,2]],1);
+   const p=await coverage();assert.equal(p.prefried_support.committed_services,5);
+   assert.equal(p.prefried_support.free_services,6);assert.equal(p.prefried_support.allocated_units,150);
+   assert.equal(p.required_units,100);assert.equal(await stock(4),11);
+  });
+  await t.test('coverage: different recipe ratios and fractional services use whole equivalent UND',async()=>{
+   for(const ratio of [25,20,5]){
+    await reset(0,1.5);await db.exec('reset role');
+    await db.query('update inventory_recipe_components set quantity_units=$1',[ratio]);await auth();
+    await dated([[1,4]],0);const p=await coverage();
+    assert.equal(p.prefried_support.ratio,ratio);assert.equal(p.prefried_support.allocated_units,Math.floor(1.5*ratio));
+    assert.equal(p.required_units,100-Math.floor(1.5*ratio));
+   }
+  });
+  await t.test('coverage: all future dates share one physical prefried pool; incoming is counted only on time',async()=>{
+   await reset(0,4);await dated([[1,3]],1);await dated([[1,3]],2);
+   let p=await coverage();assert.equal(p.prefried_support.allocated_units,100);assert.equal(p.required_units,50);
+   await db.exec('reset role');await db.exec("insert into inventory_planned_flows(inventory_item_id,flow_type,quantity_units,effective_at,status)values(1,'expected_receipt',50,now()+interval '3 days','active')");await auth();
+   assert.equal((await coverage()).required_units,50);
+   await db.exec('reset role');await db.exec("update inventory_planned_flows set effective_at=now()+interval '12 hours' where flow_type='expected_receipt'");await auth();
+   p=await coverage();assert.equal(p.required_units,0);assert.equal(p.status,'covered_with_incoming');assert.equal(p.prefried_support.allocated_units,100);
+  });
+  await t.test('coverage: future prefried production is not existing fallback; cancelled/fulfilled/distant holds do not reserve',async()=>{
+   for(const [status,days,free] of [['draft',3,1],['active',3,1],['draft',-1,1],['cancelled',3,4],['fulfilled',3,4],['active',11,4]] as const){
+    await reset(0,4);await reserve(3,status,days);await dated([[1,5]],0);
+    await db.exec('reset role');await db.exec("insert into inventory_planned_flows(inventory_item_id,flow_type,quantity_units,effective_at,status)values(4,'planned_production',20,now()+interval '1 hour','active')");await auth();
+    const p=await coverage();assert.equal(p.prefried_support.free_services,free);assert.equal(p.required_units,125-free*25);
+   }
+  });
+  await t.test('coverage: undated prefried reservations and event holds remain protected',async()=>{
+   await reset(0,4);const id=await reserve(2);await db.exec('reset role');
+   await db.query('update inventory_planned_flows set effective_at=null where order_id=$1',[id]);
+   await db.exec("insert into inventory_planned_flows(inventory_item_id,flow_type,quantity_units,effective_at,status)values(4,'event_dispatch',1,now(),'active')");await auth();
+   await dated([[1,5]],0);const p=await coverage();assert.equal(p.prefried_support.free_services,1);assert.equal(p.required_units,100);
+  });
+  await t.test('coverage: wholesale raw demand is not covered by prefried, including mixed sources in one order',async()=>{
+   await reset(0,4);await dated([[6,5]],0);let p=await coverage();assert.equal(p.required_units,125);assert.equal(p.prefried_support.allocated_units,0);
+   await reset(0,4);await dated([[1,2],[6,2]],0);p=await coverage();assert.equal(p.required_units,50);assert.equal(p.prefried_support.allocated_units,50);
+  });
+  await t.test('coverage: component/combos resolve cooked sources and inactive/ambiguous recipes do not cover',async()=>{
+   await reset(0,4);await dated([[5,2]],0);let p=await coverage();assert.equal(p.required_units,0);assert.equal(p.prefried_support.allocated_units,100);
+   await db.exec('reset role');await db.exec('update inventory_recipes set is_active=false');await auth();
+   p=await coverage();assert.equal(p.required_units,100);assert.equal(p.prefried_support,null);
+   await db.exec('reset role');await db.exec("update inventory_recipes set is_active=true;insert into inventory_recipes values(2,4,'production',true,1);insert into inventory_recipe_components values(2,1,25)");await auth();
+   p=await coverage();assert.equal(p.prefried_support,null);assert.equal(p.required_units,100);
+   await db.exec('reset role');await db.exec('delete from inventory_recipe_components where recipe_id=2;delete from inventory_recipes where id=2');await auth();
+  });
+  await t.test('coverage: preparation and delivery consume once and subsequent forecasts do not replay prefried',async()=>{
+   await reset(0,4);const id=await dated([[1,2]],0);await dated([[1,3]],2);
+   assert.equal((await coverage()).required_units,25);await state(id,'ready');
+   let p=await coverage();assert.equal(p.demand_units,75);assert.equal(p.required_units,25);
+   assert.equal(p.prefried_support.on_hand_services,2);assert.equal(p.prefried_support.allocated_units,50);
+   await state(id,'delivered');p=await coverage();assert.equal(p.required_units,25);assert.equal(await stock(4),2);
+  });
+  await t.test('coverage: existing negative raw balance is not silently reconciled with prefried',async()=>{
+   await reset(-10,4);const p=await coverage();assert.equal(p.required_units,10);assert.equal(p.prefried_support.allocated_units,0);
+   assert.equal(await stock(1),-10);assert.equal(await stock(4),4);
+  });
   await t.test('11 on hand minus 3 scheduled draft services means 8 free in report, preview and consumption',async()=>{
    await reset(0,11);const scheduled=await reserve(3);
    await db.exec('reset role');

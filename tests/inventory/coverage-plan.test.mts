@@ -13,6 +13,10 @@ test('dated planning explains future needs without moving stock or restricting o
   await db.exec(readFileSync('tests/inventory/fixtures/capacity-base-existing.sql','utf8'));
   await db.exec("create function app_private.inventory_item_capacity_v1(bigint,timestamptz,bigint)returns jsonb language sql as $$select app_private.inventory_item_capacity_base_v1($1,$2,$3)$$;");
   await db.exec(readFileSync('supabase/migrations/20261209151833_inventory_dated_coverage_plan_v1.sql','utf8'));
+  // This suite exercises non-paired items; real recipe/resolver integration is
+  // covered by automatic-prefried.test.mts.
+  await db.exec("create function app_private.inventory_auto_prefried_pairs_v1()returns table(raw_id bigint,prefried_id bigint,ratio numeric)language sql as $$select null::bigint,null::bigint,null::numeric where false$$;");
+  await db.exec(readFileSync('supabase/migrations/20261209153834_inventory_coverage_free_prefried_v1.sql','utf8'));
   const one=async<T=any,>(sql:string,args:unknown[]=[]) => (await db.query<{v:T}>(sql,args)).rows[0]?.v;
   const reset=async(stock=50)=>{
    await db.exec('reset role;delete from inventory_planned_flows;delete from inventory_movements;');

@@ -153,8 +153,9 @@ tablas ni columnas nuevas. Máster lo recibe en la misma consulta que ya usa.
   incrementos adicionales en fechas posteriores, demanda acumulada y entradas
   hasta cada fecha. El total es el déficit máximo, no la suma repetida del déficit.
 - “Cubierto con entradas previstas” es una proyección condicional, no existencia.
-  Las conversiones entre ítems (crudos/prefritos y bases/porciones) se mantienen
-  separadas hasta registrarse: no se promete el mismo insumo para dos destinos.
+  Las existencias de cada presentación se mantienen separadas. La ampliación
+  siguiente incorpora prefritos libres como apoyo a fritos, sin convertirlos
+  físicamente en crudos. Bases/porciones de salsas no se suman como conversiones.
 - Se puede abrir “Programar entrada” desde un ítem pendiente, con el ítem ya
   seleccionado. No crea automáticamente una expectativa ni toca un pedido.
 - El helper es privado, invocador y sin acceso directo a roles de aplicación.
@@ -168,3 +169,46 @@ incluyendo más de 500 eventos (el límite visual no recorta el cálculo), llega
 puntuales/tardías/vencidas, servicios fraccionarios, compromisos fuera del
 horizonte y permisos. `coverage-plan-ui.test.mts` prueba cantidades, fechas,
 mensajes, datos inválidos y la conexión con las dos vistas de Máster.
+
+## Cobertura con prefritos libres (9 de diciembre)
+
+Migración: `20261209153834_inventory_coverage_free_prefried_v1.sql`.
+
+Corrige la planificación anterior, que omitía los prefritos aunque el consumo
+automático ya podía utilizarlos. Reemplaza solamente el helper privado existente;
+no añade tablas/columnas, no cambia reservas ni dispara movimientos de inventario.
+
+- Reutiliza las parejas crudo/prefrito y proporciones de las recetas canónicas
+  activas de un solo ingrediente. Si la relación es ambigua, no presume cobertura.
+- Prefritos utilizables = existencia física menos compromisos directos `draft`
+  y `active` y apartados de eventos. Protege también los pedidos sin fecha y los
+  de la propia orden. Usa al menos el horizonte canónico de 10 días; en reportes
+  más largos protege todo ese horizonte. No cuenta producción prefrita futura
+  como prefritos existentes ni consume los comprometidos.
+- Convierte servicios libres a UND enteras según receta. Recorre las necesidades
+  por fecha: primero crudos y entradas que lleguen a tiempo, después ese único
+  fondo de prefritos libres. Cada UND prefrita se asigna como máximo una vez a
+  la proyección. Se excluyen ventas en crudo y apartados sin fuente de fritura.
+- La elegibilidad se obtiene de la composición canónica real de las órdenes
+  (incluye combos/eventos), `deduction_stage='kitchen'`, no del nombre comercial.
+  El flujo pendiente ya excluye lo consumido; se conserva esa referencia.
+- No se reconcilian saldos negativos antiguos con prefritos ni se reescribe su
+  consumo. Cuando cocina prepara, el mecanismo idempotente existente determina
+  y registra el consumo real; leer la proyección no descuenta ni reserva nada.
+- Máster ve un recuadro compacto **Cobertura para fritos**: crudos, servicios
+  prefritos libres y equivalencia UND. El detalle muestra existencia/compromisos
+  prefritos y cuánto aporta a cada fecha. Bebidas y demás familias siguen con su
+  propio saldo. No se necesitan módulos, tablas ni inventarios duplicados.
+
+Comprobación de producción, 9 de diciembre 11:42 Caracas: mandocas 61 UND crudas
++ 4 servicios libres × 25 = 161 UND para 185 pendientes hoy: faltan 24 UND antes
+de las 17:30, más 5 UND para el 11 de diciembre a las 08:00. Bombys: los 2 servicios
+libres (50 UND) cubren la necesidad de hoy; quedan 5 UND por cubrir el 11 y otras
+25 UND el 13. Son resultados del momento, no saldos fijados en código.
+
+Validación: 94 pruebas de inventario, 203 de catálogo/ventas y compilación de
+producción correctas. Se ejecutó la nueva función con datos reales y rollback
+antes de aplicarla; después se verificaron los 83 saldos sin cambios, la función
+de consumo y los disparadores de órdenes intactos. Pruebas cubren proporciones,
+servicios fraccionarios, reservas propias/ajenas, fechas, reposiciones tardías,
+ventas en crudo, combos, preparación/entrega y lecturas repetidas sin descuento.

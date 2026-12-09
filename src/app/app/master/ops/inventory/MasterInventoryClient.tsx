@@ -672,7 +672,6 @@ export default function MasterInventoryClient({
                   <InventoryStockBreakdown stock={item.currentStockUnits} committed={item.commitmentUnits} free={item.availableWithoutIncomingUnits} unit={item.unitName} />
                   <div className="mt-2 text-xs leading-5 text-[#A6A6B2]">
                     <InventoryCoverageNotice plan={item.coveragePlan} unit={item.unitName} />
-                    {item.inventoryGroup === 'raw' && item.coveragePlan?.status === 'needs_coverage' ? <div className="mt-1 text-[10px]">Necesidad en crudo. Los prefritos libres se evalúan al preparar, sin sumarlos dos veces.</div> : null}
                     {item.isLowStock ? <div className="mt-1 text-[10px]">Existencia actual en el umbral o por debajo.</div> : null}
                   </div>
                   {item.coveragePlan?.status === 'needs_coverage' ? <button type="button" onClick={() => { setReceiptItemId(String(item.id)); showView('supplies'); }} className="mt-2 text-xs font-semibold text-[#FEEF00] hover:underline">Programar entrada</button> : null}
@@ -1183,7 +1182,7 @@ export default function MasterInventoryClient({
             {stockSections.length === 0 ? <div className="rounded-xl border border-dashed border-[#343444] p-6 text-center text-sm text-[#858591]">No hay productos para este filtro.</div> : null}
           </div>
           <p className="mt-3 text-xs leading-5 text-[#858591]">
-            Existencia: saldo físico registrado. Comprometidos: pedidos pendientes en los próximos 10 días, aún no descontados. Libres: sin sumar reposiciones. Cobertura: lo pendiente por recibir o preparar antes de cada pedido; las entradas previstas no son existencia física. Cada ítem se planifica por separado, sin sumar conversiones aún no realizadas. Los pedidos a más de 10 días no se apartan todavía.
+            Existencia: saldo físico de cada presentación. Comprometidos: pedidos pendientes en los próximos 10 días, aún no descontados. Libres: sin sumar reposiciones. Para fritos, la cobertura también aprovecha los prefritos libres, una sola vez. Las bebidas y demás ítems conservan su propio saldo. Las entradas previstas cuentan desde su fecha, no como existencia física. Los pedidos a más de 10 días no se apartan todavía.
           </p>
         </div>
         ) : null}

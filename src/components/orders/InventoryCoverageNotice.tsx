@@ -11,9 +11,22 @@ export default function InventoryCoverageNotice({ plan, unit }: {
 }) {
   if (!plan) return <div className="text-xs text-[#9696A3]">Planificación no disponible</div>;
   const first = plan.gaps[0];
+  const prefried = plan.prefriedSupport;
   const negativeOpening = first && first.demandThroughDate === 0 && plan.onHandUnits != null && plan.onHandUnits < 0;
   return (
     <div className="space-y-1 text-xs font-normal">
+      {prefried ? (
+        <div className="rounded-lg border border-sky-300/15 bg-sky-300/5 px-2 py-1.5 text-sky-100">
+          <div className="font-semibold">Cobertura para fritos</div>
+          <div>{quantity.format(plan.onHandUnits ?? 0)} {unit} crudas · {quantity.format(prefried.freeServices)} servicios prefritos libres = {quantity.format(prefried.availableUnits)} {unit}</div>
+          <details className="mt-1 text-[10px] text-[#A6A6B2]">
+            <summary className="cursor-pointer underline decoration-dotted underline-offset-2">Ver apoyo de prefritos</summary>
+            <div>{prefried.name}: {quantity.format(prefried.onHandServices)} servicios en existencia − {quantity.format(prefried.committedServices)} comprometidos.</div>
+            <div>{quantity.format(prefried.ratio)} {unit} por servicio. El cálculo utiliza {quantity.format(prefried.allocatedUnits)} {unit} prefritas para estos pedidos, una sola vez.</div>
+            <div>Es una proyección, no un descuento ni una reserva adicional. No cubre ventas en crudo.</div>
+          </details>
+        </div>
+      ) : null}
       {first ? (
         <>
           <div className="font-semibold text-amber-200">{negativeOpening ? `Revisar saldo actual: ${quantity.format(plan.onHandUnits!)} ${unit}` : `Por cubrir: ${quantity.format(first.additionalUnits)} ${unit}`}</div>
@@ -25,6 +38,7 @@ export default function InventoryCoverageNotice({ plan, unit }: {
                 <div key={gap.neededAt}>
                   <div>{date.format(new Date(gap.neededAt))}: {quantity.format(gap.additionalUnits)} {unit} adicionales por cubrir.</div>
                   <div className="text-[10px]">Hasta esa fecha: pedidos y apartados {quantity.format(gap.demandThroughDate)} {unit} · entradas previstas {quantity.format(gap.incomingThroughDate)} {unit}.</div>
+                  {gap.prefriedThroughDate > 0 ? <div className="text-[10px] text-sky-200">Cobertura prevista con prefritos: {quantity.format(gap.prefriedThroughDate)} {unit}.</div> : null}
                 </div>
               ))}
               <div>Total adicional en el horizonte: {quantity.format(plan.requiredUnits)} {unit}. No se suman dos veces los faltantes.</div>

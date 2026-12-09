@@ -3,6 +3,7 @@ export type InventoryCoverageGap = {
   additionalUnits: number;
   demandThroughDate: number;
   incomingThroughDate: number;
+  prefriedThroughDate: number;
 };
 
 export type InventoryCoveragePlan = {
@@ -14,6 +15,15 @@ export type InventoryCoveragePlan = {
   overdueIncomingCount: number;
   unconfirmedIncomingCount: number;
   undatedDemandUnits: number;
+  prefriedSupport: {
+    name: string;
+    ratio: number;
+    onHandServices: number;
+    committedServices: number;
+    freeServices: number;
+    availableUnits: number;
+    allocatedUnits: number;
+  } | null;
 };
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -37,17 +47,30 @@ export function mapInventoryCoveragePlan(value: unknown): InventoryCoveragePlan 
     const incomingThroughDate = nonnegative(gap.incoming_through_date);
     if (typeof gap.needed_at !== 'string' || !Number.isFinite(Date.parse(gap.needed_at))
       || additionalUnits == null || additionalUnits <= 0 || demandThroughDate == null || incomingThroughDate == null) return null;
-    gaps.push({ neededAt: gap.needed_at, additionalUnits, demandThroughDate, incomingThroughDate });
+    gaps.push({ neededAt: gap.needed_at, additionalUnits, demandThroughDate, incomingThroughDate,
+      prefriedThroughDate: nonnegative(gap.prefried_through_date) ?? 0 });
   }
   gaps.sort((a, b) => Date.parse(a.neededAt) - Date.parse(b.neededAt));
   if (status === 'needs_coverage' && (!gaps.length || requiredUnits <= 0)) return null;
   if (status !== 'needs_coverage' && (gaps.length || requiredUnits > 0)) return null;
+  const prefried = object(row.prefried_support);
+  const ratio = nonnegative(prefried.ratio);
+  const available = nonnegative(prefried.available_units);
+  const allocated = nonnegative(prefried.allocated_units);
+  const free = nonnegative(prefried.free_services);
+  const committed = nonnegative(prefried.committed_services);
+  const onHand = Number(prefried.on_hand_services);
+  const prefriedSupport = typeof prefried.name === 'string' && ratio != null && ratio > 0
+    && available != null && allocated != null && allocated <= available && free != null && committed != null && Number.isFinite(onHand)
+    ? { name: prefried.name, ratio, onHandServices: onHand, committedServices: committed,
+      freeServices: free, availableUnits: available, allocatedUnits: allocated } : null;
   return {
     status, requiredUnits, firstNeedAt: gaps[0]?.neededAt ?? null, gaps,
     onHandUnits: (typeof row.on_hand_units === 'number' || typeof row.on_hand_units === 'string') && Number.isFinite(Number(row.on_hand_units)) ? Number(row.on_hand_units) : null,
     overdueIncomingCount: nonnegative(row.overdue_incoming_count) ?? 0,
     unconfirmedIncomingCount: nonnegative(row.unconfirmed_incoming_count) ?? 0,
     undatedDemandUnits: nonnegative(row.undated_demand_units) ?? 0,
+    prefriedSupport,
   };
 }
 
