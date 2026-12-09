@@ -1,4 +1,5 @@
 "use server";
+import { mapAutomaticPrefriedUses, type AutomaticPrefriedUse } from '@/lib/inventory/automatic-prefried';
 import { isSalesChannel, type SalesChannel } from "@/lib/clients/commercial-classification";
 import { countsTowardCrmMinimum } from "@/lib/crm/benefit-eligibility";
 import { verifyMuerdemeOrderItems } from "@/lib/brands/order-menu-save";
@@ -143,6 +144,8 @@ export type MasterOpsOrderInventoryRouteOption = {
 };
 
 export type MasterOpsOrderInventoryPreview = {
+  automaticPrefriedPreview?: AutomaticPrefriedUse[];
+  automaticPrefriedUsed?: AutomaticPrefriedUse[];
   status: "ready" | "unavailable";
   decision:
     | "available"
@@ -291,6 +294,8 @@ function mapMasterOpsOrderInventoryPreview(
     effectiveAt: preview.effective_at ? String(preview.effective_at) : null,
     horizonDays: Math.max(1, Math.trunc(Number(preview.horizon_days || 10))),
     horizonEndsAt: preview.horizon_ends_at ? String(preview.horizon_ends_at) : null,
+    automaticPrefriedPreview: mapAutomaticPrefriedUses(preview.automatic_prefried_preview),
+    automaticPrefriedUsed: mapAutomaticPrefriedUses(preview.automatic_prefried_used),
     lines,
     routeOptions: [],
     message: null,

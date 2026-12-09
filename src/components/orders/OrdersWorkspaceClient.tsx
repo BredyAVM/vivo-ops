@@ -7,6 +7,7 @@ import { assignOwnTransportAction } from "@/app/app/master/ops/own-transport-act
 import OrderPaymentQuoteButton from "@/components/orders/OrderPaymentQuoteButton";
 import OrderPaymentEntry from "@/components/orders/OrderPaymentEntry";
 import OrdersWorkspaceInventoryLinks from "@/components/orders/OrdersWorkspaceInventoryLinks";
+import AutomaticPrefriedNotice from "@/components/orders/AutomaticPrefriedNotice";
 import { useKitchenDispatch } from "@/lib/orders/use-kitchen-dispatch";
 import { useCoalescedRefresh } from "@/lib/refresh/use-coalesced-refresh";
 import { canResolveOperationalOrderExcess } from "@/lib/orders/order-excess-policy";
@@ -1058,6 +1059,9 @@ function MasterOpsOrderInventoryPanel({
           </span>
         </div>
 
+        <div className="mt-3">
+          <AutomaticPrefriedNotice preview={inventory.automaticPrefriedPreview} used={inventory.automaticPrefriedUsed} />
+        </div>
         {inventory.lines.length === 0 ? (
           <div className="mt-3 rounded-lg border border-[#242433] bg-[#0B0B0D] px-3 py-3 text-sm text-[#B7B7C2]">
             No hay consumo de inventario configurado para esta orden.

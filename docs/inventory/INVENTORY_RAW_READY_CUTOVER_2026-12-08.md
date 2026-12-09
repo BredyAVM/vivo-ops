@@ -45,6 +45,46 @@ También se ejecuta `npm run test:brands` (203 pruebas) y `npm run build`.
 
 Migración: `20261208193605_inventory_raw_consumption_on_ready_v1.sql`.
 
+## Ampliación del 09/12/2026: sustitución automática por prefritos
+
+Migración: `20261209145240_inventory_automatic_prefried_consumption_v1.sql`.
+
+- Para fuentes de producto con vínculo canónico `deduction_stage=kitchen`, el
+  consumo prioriza crudos. Si faltan, utiliza prefritos de la misma familia según
+  la receta de producción activa de un solo ingrediente. Una receta ambigua,
+  mixta, inactiva o sin apertura no se usa automáticamente. No se sustituyen
+  ventas de producto crudo (`fulfillment`). No depende de un botón del máster.
+- La conversión usa la receta existente: por ejemplo, 12 UND requieren 0,48
+  servicios de 25. Solo toma prefritos físicamente disponibles, descontando los
+  compromisos activos de otras órdenes y los prefritos vendidos directamente
+  en la misma orden. Un faltante restante continúa como negativo de crudos y
+  alerta; no bloquea la preparación ni la entrega.
+- Los prefritos usados para terminar fritos se consumen al marcar Preparado;
+  los vendidos directamente como prefritos mantienen su momento de salida.
+  Crudos y prefritos candidatos se bloquean en orden estable antes de calcular
+  el reparto. No se convierte ficticiamente prefrito en crudo ni se repite la
+  producción de su receta.
+- Cada movimiento de sustitución conserva en `notes` el marcador versionado
+  `[auto_prefried_v1 raw=... ratio=... qty=... units=...]`, seguido de explicación
+  legible. El historial inmutable registra cantidades físicas y equivalencia
+  exacta original. El resto pendiente acredita esa equivalencia al crudo sin
+  confundirla con servicios prefritos vendidos aparte. Cambios de receta,
+  conteos y reintentos no borran esa evidencia. Notas externas se prefijan para
+  impedir que suplanten un marcador del motor.
+- El máster conserva la visibilidad en Inventario del detalle de la orden:
+  **Esta orden necesitaría prefritos** muestra estimación actual, no reserva;
+  **Prefritos ya descontados** muestra consumo real. Al consumir se crea un
+  evento de seguimiento para máster y administración, sin exigir aprobación.
+  El evento informativo no es la fuente de verdad del descuento.
+- No hay tablas/columnas nuevas ni recálculo de órdenes históricas. Los conteos
+  INV-0571/0573 y la conciliación previa de Bombys no se vuelven a aplicar.
+
+Pruebas adicionales: `automatic-prefried.test.mts` y
+`automatic-prefried-ui.test.mts` cubren mezclas, medios servicios, ratios,
+reservas, faltantes, conteos entre etapas, ampliaciones, reintentos, ventas
+crudas excluidas, permisos y aviso compacto al máster. Se mantiene la suite
+de consumo al preparar, de conteos y de marcas.
+
 ## Auditoría adicional: referencia de los reconteos (sin modificar)
 
 Esta sección describe el comportamiento previo. Quedó sustituido por
