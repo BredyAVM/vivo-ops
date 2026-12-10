@@ -56,6 +56,7 @@ export type PlayBenefitInput = {
 };
 
 export type SavePlayDraftInput = OfferRestInput & PurchasedProductInput & {
+  previousListOnly?: boolean;
   coupon?: { capUsd: number; families?: CouponFamily[]; autoIncludeNewProducts?: boolean; advisorContributionUsd: number | null; costsReviewed: boolean } | null;
   playId?: number | null;
   name: string;
@@ -133,7 +134,10 @@ export async function revisePlayAudienceAction(
     const playId = Number(input.playId);
     if (!Number.isSafeInteger(playId) || playId <= 0) throw new Error('Selecciona una jugada válida.');
     const { data, error } = await ctx.supabase.rpc('crm_revise_play_audience_v1', {
-      p_play_id: playId, p_rules: rulesFromInput(input, []),
+      p_play_id: playId,
+      p_rules: input.previousListOnly
+        ? { ...offerRestRules(input), _previous_list_only: true }
+        : rulesFromInput(input, []),
       p_apply: token !== undefined, p_token: token ?? null, p_reason: cleanText(reason, 500) || null,
     });
     if (error) throw new Error(error.message);

@@ -486,6 +486,7 @@ function PlayDefinitionForm({
   const [includeNeverGifted, setIncludeNeverGifted] = useState(play ? rules.include_never_gifted !== false : true);
   const [offerRestMode, setOfferRestMode] = useState<OfferRestMode>(() => play ? readOfferRestMode(rules) : 'days');
   const [offerRestListId, setOfferRestListId] = useState(Number(rules.offer_rest_list_id ?? play?.copiedFromPlayId ?? 0));
+  const [previousListOnly, setPreviousListOnly] = useState(false);
   const previousMonth = /^\d{4}-\d{2}-\d{2}$/.test(startsOn)
     ? new Date(Date.UTC(Number(startsOn.slice(0, 4)), Number(startsOn.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7) : '';
   const previousLists = plays.filter(item => item.activatedAt && item.startsAt && playDateInput(item.startsAt).slice(0, 7) === previousMonth);
@@ -680,6 +681,7 @@ function PlayDefinitionForm({
       includeNeverGifted,
       offerRestMode,
       offerRestListId: offerRestMode === 'previous_list' ? selectedPriorList?.id : null,
+      previousListOnly: audienceRevision && offerRestMode === 'previous_list' && previousListOnly,
       offerRestDays: offerRestMode === 'days' ? Number(offerRestDays) : null,
       offerRestFrom,
       offerRestTo,
@@ -1157,6 +1159,12 @@ function PlayDefinitionForm({
                     {previousLists.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </select>
                 </Field>
+              ) : null}
+              {audienceRevision && offerRestMode === 'previous_list' ? (
+                <label className="flex items-start gap-2 text-xs text-amber-100">
+                  <input type="checkbox" checked={previousListOnly} onChange={event => setPreviousListOnly(event.target.checked)} />
+                  Conservar el corte publicado. Solo se aplicará esta exclusión. Se omitirán los demás cambios de filtros.
+                </label>
               ) : null}
               {offerRestMode === 'days' ? (
                 <Field label="Días anteriores al inicio" hint="Días completos">
