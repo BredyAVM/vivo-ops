@@ -180,6 +180,9 @@ function playCriteria(rules: Record<string, unknown> | null | undefined, startsA
   const lastPurchaseRange = rangeLabel(rules.last_purchase_from, rules.last_purchase_to);
   if (lastPurchaseRange) criteria.push(`Última compra ${lastPurchaseRange}`);
 
+  if (rules.exclude_previous_month_gifts === true) {
+    criteria.push('Sin obsequio entregado el mes anterior, salvo excepciones autorizadas');
+  }
   const lastGiftRange = rangeLabel(rules.last_gift_from, rules.last_gift_to);
   const includeNeverGifted = rules.include_never_gifted !== false;
   if (lastGiftRange) {

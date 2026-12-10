@@ -486,7 +486,8 @@ function PlayDefinitionForm({
   const [includeNeverGifted, setIncludeNeverGifted] = useState(play ? rules.include_never_gifted !== false : true);
   const [offerRestMode, setOfferRestMode] = useState<OfferRestMode>(() => play ? readOfferRestMode(rules) : 'days');
   const [offerRestListId, setOfferRestListId] = useState(Number(rules.offer_rest_list_id ?? play?.copiedFromPlayId ?? 0));
-  const [previousListOnly, setPreviousListOnly] = useState(false);
+  const [excludePreviousMonthGifts, setExcludePreviousMonthGifts] = useState(rules.exclude_previous_month_gifts === true);
+  const [cutOnlyFilter, setCutOnlyFilter] = useState<'list' | 'gift' | null>(null);
   const previousMonth = /^\d{4}-\d{2}-\d{2}$/.test(startsOn)
     ? new Date(Date.UTC(Number(startsOn.slice(0, 4)), Number(startsOn.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7) : '';
   const previousLists = plays.filter(item => item.activatedAt && item.startsAt && playDateInput(item.startsAt).slice(0, 7) === previousMonth);
@@ -681,7 +682,9 @@ function PlayDefinitionForm({
       includeNeverGifted,
       offerRestMode,
       offerRestListId: offerRestMode === 'previous_list' ? selectedPriorList?.id : null,
-      previousListOnly: audienceRevision && offerRestMode === 'previous_list' && previousListOnly,
+      previousListOnly: audienceRevision && offerRestMode === 'previous_list' && cutOnlyFilter === 'list',
+      excludePreviousMonthGifts,
+      giftFilterOnly: audienceRevision && excludePreviousMonthGifts && cutOnlyFilter === 'gift',
       offerRestDays: offerRestMode === 'days' ? Number(offerRestDays) : null,
       offerRestFrom,
       offerRestTo,
@@ -1162,7 +1165,7 @@ function PlayDefinitionForm({
               ) : null}
               {audienceRevision && offerRestMode === 'previous_list' ? (
                 <label className="flex items-start gap-2 text-xs text-amber-100">
-                  <input type="checkbox" checked={previousListOnly} onChange={event => setPreviousListOnly(event.target.checked)} />
+                  <input type="checkbox" checked={cutOnlyFilter === 'list'} onChange={event => setCutOnlyFilter(event.target.checked ? 'list' : null)} />
                   Conservar el corte publicado. Solo se aplicará esta exclusión. Se omitirán los demás cambios de filtros.
                 </label>
               ) : null}
@@ -1369,6 +1372,23 @@ function PlayDefinitionForm({
                 Incluir clientes que nunca recibieron obsequio
               </label>
             </div>
+            <label className="mt-3 flex items-center gap-2 text-xs text-emerald-100">
+              <input type="checkbox" className="accent-[#FFFF00]" checked={excludePreviousMonthGifts}
+                onChange={event => {
+                  setExcludePreviousMonthGifts(event.target.checked);
+                  if (cutOnlyFilter === 'gift') setCutOnlyFilter(null);
+                }} />
+              Excluir a quienes recibieron un obsequio el mes anterior
+            </label>
+            {excludePreviousMonthGifts && (
+              <p className="mt-1 text-[10px] text-[#B7B7C2]">Se revisan las entregas del mes calendario anterior al inicio de la jugada. Las inclusiones manuales se conservan como excepciones.</p>
+            )}
+            {audienceRevision && excludePreviousMonthGifts && (
+              <label className="mt-2 flex items-start gap-2 text-xs text-amber-100">
+                <input type="checkbox" checked={cutOnlyFilter === 'gift'} onChange={event => setCutOnlyFilter(event.target.checked ? 'gift' : null)} />
+                Conservar el corte y aplicar solo la exclusión por obsequios. Se omitirán los demás cambios.
+              </label>
+            )}
           </div>
         </div>
       </fieldset>

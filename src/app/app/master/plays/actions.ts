@@ -57,6 +57,8 @@ export type PlayBenefitInput = {
 
 export type SavePlayDraftInput = OfferRestInput & PurchasedProductInput & {
   previousListOnly?: boolean;
+  giftFilterOnly?: boolean;
+  excludePreviousMonthGifts?: boolean;
   coupon?: { capUsd: number; families?: CouponFamily[]; autoIncludeNewProducts?: boolean; advisorContributionUsd: number | null; costsReviewed: boolean } | null;
   playId?: number | null;
   name: string;
@@ -133,11 +135,14 @@ export async function revisePlayAudienceAction(
     const ctx = await requireAdminContext();
     const playId = Number(input.playId);
     if (!Number.isSafeInteger(playId) || playId <= 0) throw new Error('Selecciona una jugada válida.');
+    const rules = input.giftFilterOnly && input.excludePreviousMonthGifts
+      ? { _gift_filter_only: true }
+      : input.previousListOnly
+        ? { ...offerRestRules(input), _previous_list_only: true }
+        : rulesFromInput(input, []);
     const { data, error } = await ctx.supabase.rpc('crm_revise_play_audience_v1', {
       p_play_id: playId,
-      p_rules: input.previousListOnly
-        ? { ...offerRestRules(input), _previous_list_only: true }
-        : rulesFromInput(input, []),
+      p_rules: rules,
       p_apply: token !== undefined, p_token: token ?? null, p_reason: cleanText(reason, 500) || null,
     });
     if (error) throw new Error(error.message);
@@ -342,6 +347,7 @@ function rulesFromInput(input: SavePlayDraftInput, excludedClientIds: number[]) 
     last_gift_from: dateKey(input.lastGiftFrom, 'El último obsequio desde'),
     last_gift_to: dateKey(input.lastGiftTo, 'El último obsequio hasta'),
     include_never_gifted: input.includeNeverGifted !== false,
+    exclude_previous_month_gifts: input.excludePreviousMonthGifts === true,
     anniversary_mode: anniversaryMode,
     anniversary_month: anniversaryMonth,
     fulfillment: normalizeFulfillment(input.fulfillment),
