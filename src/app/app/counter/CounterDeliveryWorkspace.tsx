@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   recordCounterDeliveryReturnAction,
 } from './actions';
@@ -881,6 +881,7 @@ export function CounterDeliverySettlementBox({
   activeBsRate,
   onChanged,
   onReadMetric,
+  renderPaymentEntry,
 }: {
   orderId?: number | null;
   settlementId?: number | null;
@@ -888,6 +889,7 @@ export function CounterDeliverySettlementBox({
   activeBsRate: number;
   onChanged?: () => void | Promise<void>;
   onReadMetric?: (durationMs: number, succeeded: boolean) => void;
+  renderPaymentEntry?: (detail: CounterDeliverySettlementDetail) => ReactNode;
 }) {
   const cashAccounts = useMemo(
     () => paymentAccounts.filter(isDirectCashAccount),
@@ -1005,13 +1007,27 @@ export function CounterDeliverySettlementBox({
     );
   }
 
+  // Read the real custody state first. Never turn an open return into a second payment.
+  if ((detail.status === 'not_required' || detail.status === 'settled')
+    && detail.orderStatus !== 'cancelled' && renderPaymentEntry
+    && (detail.status !== 'settled' || message?.tone !== 'success')) {
+    return <section aria-label="Recibir dinero del motorizado" className="space-y-3">
+      <p className="rounded-lg border border-sky-400/30 bg-sky-950/20 p-3 text-sm text-sky-100">
+        {detail.status === 'not_required'
+          ? 'La orden salió sin efectivo declarado. Registra aquí el dinero que el motorizado te entrega ahora, aunque el cliente hubiera indicado otro método de pago.'
+          : 'La liquidación anterior ya terminó. Registra únicamente dinero adicional que estás recibiendo ahora; no repitas el retorno anterior.'}
+      </p>
+      {renderPaymentEntry(detail)}
+    </section>;
+  }
+
   if (detail.status === 'not_required') {
     return (
       <div className="rounded-[10px] border border-emerald-400/30 bg-emerald-950/20 p-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="font-semibold text-emerald-100">
-              En camino · sin liquidación de caja
+              Despacho sin efectivo declarado
             </h3>
             <p className="mt-1 text-xs text-emerald-100/70">
               {detail.responsibleName} · salida {formatDateTime(detail.dispatchedAt)}
@@ -1019,13 +1035,11 @@ export function CounterDeliverySettlementBox({
             </p>
           </div>
           <span className="rounded-full border border-emerald-400/40 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-200">
-            Sin retorno pendiente
+            Sin cobro declarado al salir
           </span>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-emerald-100/80">
-          {detail.orderPendingUsd > 0.005 && detail.advisorName
-            ? `${detail.advisorName} mantiene la cobranza pendiente de la orden. Counter no debe registrar efectivo ni cambio para este despacho.`
-            : 'Este despacho no llevó cobro ni cambio. Counter no tiene ninguna operación de caja pendiente.'}
+          Este despacho no tenía efectivo ni cambio declarados. Si recibes dinero ahora, abre el cobro de la orden para registrarlo.
         </p>
       </div>
     );

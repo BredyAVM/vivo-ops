@@ -759,6 +759,21 @@ demanda. El acceso genérico distingue retorno de motorizado de pago nuevo del
 cliente antes de abrir el cobro ordinario, incluso desde búsqueda. Consultar o
 abrir esos paneles nunca registra dinero ni cierra la custodia por sí solo.
 
+Ingreso real no prescrito (2026-12-10): el método esperado nunca bloquea la
+recepción de dinero. Si el cliente indicó Pago Móvil, transferencia, wallet,
+efectivo u otro método y finalmente entrega efectivo al motorizado, Counter
+puede registrarlo al recibirlo, sin pedir que el asesor modifique la orden.
+«Recibir dinero del motorizado» consulta primero la liquidación: si está
+`not_required`, abre el motor de cobros existente, con efectivo preseleccionado,
+importe/caja/fecha reales y confirmación del operador. Quedan anotados el origen
+motorizado y su nombre. No se crea una custodia retroactiva, se inventa cambio,
+modifica la prescripción ni duplica un reporte. Si la liquidación ya está
+`settled`, solo puede recibirse dinero adicional nuevo, con advertencia explícita.
+Las liquidaciones abiertas, parciales o con diferencias mantienen el retorno
+canónico, sin reconvertirlo en otro cobro. Una lectura fallida, liquidación
+anulada u orden cancelada no habilita ese desvío. El abono puede ser parcial;
+el saldo del cliente sigue visible y no se condona al recibir efectivo.
+
 Regla de saldo pendiente (2026-10-30): la cobertura del pago en bolívares
 también descuenta el cambio físico confirmado del delivery. El retorno bruto
 no puede activar el cierre por snapshot ignorando ese egreso. Liquidar al

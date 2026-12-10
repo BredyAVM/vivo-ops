@@ -153,6 +153,7 @@ export function CounterPaymentEngine({
   onWaiveChange,
   onLoadPaymentQuote,
   onFinish,
+  initialPaymentMethod,
 }: {
   order: CounterOrder;
   paymentAccounts: CounterPaymentAccountOption[];
@@ -166,6 +167,7 @@ export function CounterPaymentEngine({
     exchangeRate?: number;
   }) => Promise<CounterPaymentQuote>;
   onFinish: () => void;
+  initialPaymentMethod?: 'cash_usd' | 'cash_ves';
 }) {
   const reportAccounts = useMemo(() => (
     paymentAccounts
@@ -194,7 +196,7 @@ export function CounterPaymentEngine({
     });
   }, [order.paymentMethod, reportAccounts]);
   const expectedAccount =
-    reportAccounts.find((account) => account.paymentMethodCode === order.paymentMethod) ?? null;
+    reportAccounts.find((account) => account.paymentMethodCode === (initialPaymentMethod ?? order.paymentMethod)) ?? null;
   const firstAccount =
     expectedAccount
     ?? reportAccounts.find((account) => account.paymentMethodCode === 'pos')

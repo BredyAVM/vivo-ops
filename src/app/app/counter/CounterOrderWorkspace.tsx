@@ -21,6 +21,7 @@ import { requiresCounterDeliveryMoneyHandling } from './delivery-contract';
 import type {
   CounterDeliveryDispatchIntent,
   CounterDeliveryDispatchResult,
+  CounterDeliverySettlementDetail,
 } from './delivery-contract';
 import type {
   CounterGiveChangeIntent,
@@ -662,7 +663,7 @@ export function OrderDetail({
         ? requiresDeliveryMoneyHandling
           ? 'Counter liquida la custodia y recibe el efectivo. Solo Master confirma la entrega final al cliente.'
           : order.hasAdvisor && order.balanceUsd > 0.005
-            ? `${order.advisorName || 'El asesor'} mantiene la cobranza. Counter no tiene liquidacion de caja pendiente.`
+            ? 'La forma de pago puede cambiar. Registra el dinero que recibas; el asesor mantiene el seguimiento de cualquier saldo pendiente.'
             : 'Este delivery esta en camino sin cobro ni cambio pendiente para Counter. Master confirma la entrega final.'
         : mustCollectNow
           ? !order.hasAdvisor && hasPendingReports
@@ -727,6 +728,28 @@ export function OrderDetail({
   function closePaymentSession() {
     setPaymentOpen(false);
     void onPaymentSessionFinished();
+  }
+
+  function renderPaymentEntry(driverReturn?: CounterDeliverySettlementDetail) {
+    const provenance = driverReturn
+      ? `Dinero recibido del motorizado ${driverReturn.responsibleName}. ${driverReturn.status === 'not_required' ? 'Despacho sin efectivo declarado.' : 'Pago adicional después de liquidar el retorno anterior.'}`
+      : null;
+    return <CounterPaymentEngine
+      key={order.id}
+      order={order}
+      paymentAccounts={paymentAccounts}
+      initialPaymentMethod={driverReturn ? order.paymentCurrency === 'VES' ? 'cash_ves' : 'cash_usd' : undefined}
+      isWorking={isWorking}
+      onSubmit={(input) => onCreatePaymentReport(order, provenance ? {
+        ...input,
+        notes: [provenance, input.notes].filter(Boolean).join('\n'),
+        paymentLines: input.paymentLines.map(line => ({ ...line, notes: [provenance, line.notes].filter(Boolean).join('\n') })),
+      } : input)}
+      onGiveChange={(input) => onGiveOrderChange(order, input)}
+      onWaiveChange={(input) => onWaiveOrderChange(order, input)}
+      onLoadPaymentQuote={onLoadPaymentQuote}
+      onFinish={closePaymentSession}
+    />;
   }
 
   function handlePrimaryActionClick() {
@@ -964,19 +987,10 @@ export function OrderDetail({
                   paymentAccounts={paymentAccounts}
                   activeBsRate={activeBsRate}
                   onChanged={onDeliverySettlementChanged}
+                  renderPaymentEntry={renderPaymentEntry}
                 />
               ) : null}
-              {!isDeliverySettlement || paymentRoute === 'customer' ? <CounterPaymentEngine
-                key={order.id}
-                order={order}
-                paymentAccounts={paymentAccounts}
-                isWorking={isWorking}
-                onSubmit={(input) => onCreatePaymentReport(order, input)}
-                onGiveChange={(input) => onGiveOrderChange(order, input)}
-                onWaiveChange={(input) => onWaiveOrderChange(order, input)}
-                onLoadPaymentQuote={onLoadPaymentQuote}
-                onFinish={closePaymentSession}
-              /> : null}
+              {!isDeliverySettlement || paymentRoute === 'customer' ? renderPaymentEntry() : null}
             </CounterOperationDialog>
           ) : null}
 

@@ -455,6 +455,25 @@ test('rate protection — actual PostgreSQL regressions',async(t)=>{
     await assert.rejects(db.query("select counter_apply_order_payments('00000000-0000-0000-0000-000000000087',$1,$2,null,'[]',null)",[counter,bad]),/tasa vigente/);
     await db.exec("set test.role='admin'");
    });
+   await t.test('driver cash on a delivered digital-prescribed order creates one real receipt, not a retroactive settlement',async()=>{
+    const id=await makeOrder(51.5,938.4);
+    await db.exec('create table delivery_settlements(id bigint primary key,order_id bigint,status text)');
+    await db.query("update orders set status='delivered',extra_fields=extra_fields||jsonb_build_object('payment',jsonb_build_object('method','payment_mobile','requires_change',false)) where id=$1",[id]);
+    await db.query("insert into delivery_settlements(id,order_id,status) values(1575,$1,'not_required')",[id]);
+    const before=(await db.query('select * from delivery_settlements where order_id=$1',[id])).rows;
+    await db.exec("set test.role='counter'");
+    const lines=[{line_key:'actual-cash',money_account_id:2,payment_method:'cash_usd',currency_code:'USD',amount:50,
+      exchange_rate_ves_per_usd:null,operation_date:'2026-12-10',notes:'Dinero recibido del motorizado. Despacho sin efectivo declarado.'}];
+    const call=()=>db.query("select counter_apply_order_payments('00000000-0000-0000-0000-000000004697',$1,$2,null,'[]',null) v",[id,JSON.stringify(lines)]);
+    const first=(await call()).rows[0].v;assert.equal(first.reports[0].status,'confirmed');
+    assert.deepEqual((await call()).rows[0].v,first,'same confirmation does not duplicate the cash');
+    assert.equal(Number((await state(id)).pending_usd),1.5,'a partial cash payment does not forgive the rest');
+    assert.equal(Number((await db.query('select count(*) n from money_movements where order_id=$1',[id])).rows[0].n),1);
+    assert.equal(Number((await db.query('select sum(amount) amount from money_movements where order_id=$1',[id])).rows[0].amount),50);
+    assert.deepEqual((await db.query('select * from delivery_settlements where order_id=$1',[id])).rows,before);
+    assert.equal((await db.query("select extra_fields->'payment'->>'method' method from orders where id=$1",[id])).rows[0].method,'payment_mobile');
+    await db.exec("set test.role='admin'");
+   });
   });
  } finally { await db.close(); }
 });
