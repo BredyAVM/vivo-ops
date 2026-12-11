@@ -101,8 +101,16 @@ export function burgerExtraScope(quantity: number | null, burgers: number): stri
 }
 
 export function kitchenBurgerOrderSummary(items: readonly TicketItem[]): string | null {
-  if (!items.length || items.some(i => !i.presentation.burgerTicket || i.presentation.quantityWarning || i.qty !== 1)) return null;
-  const fries = items.reduce((sum, i) => sum + i.presentation.burgerTicket!.fries, 0);
-  return `${items.length} hamburguesa${items.length === 1 ? '' : 's'}`
+  // Delivery is a service, not a preparation. Ignore it only for this summary
+  // when Kitchen already resolved it to zero units; keep the original ticket,
+  // quantities, mixed-food fallback and review warnings untouched.
+  const foodItems = items.filter(({ name, presentation: p }) => !(
+    /\b(delivery|entrega|envio|envío)\b/i.test(name)
+    && p.totalUnits === 0 && p.preparedUnits === 0
+    && !p.brand && !p.burgerTicket && !p.quantityWarning
+  ));
+  if (!foodItems.length || foodItems.some(i => !i.presentation.burgerTicket || i.presentation.quantityWarning || i.qty !== 1)) return null;
+  const fries = foodItems.reduce((sum, i) => sum + i.presentation.burgerTicket!.fries, 0);
+  return `${foodItems.length} hamburguesa${foodItems.length === 1 ? '' : 's'}`
     + (fries ? ` · ${fries} ${fries === 1 ? 'porción' : 'porciones'} de papas` : ' · sin papas');
 }

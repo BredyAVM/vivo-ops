@@ -1,5 +1,23 @@
 # Certificación operativa · Cocina
 
+## Resumen de hamburguesas con delivery — 2026-12-11
+
+- Regresión 4766: dos Muérdeme simples con papas y una Oklahoma simple sin papas,
+  más Delivery 3, deben mostrar «3 hamburguesas · 2 porciones de papas», no un
+  contador ambiguo de «5 preparaciones». El resumen aplica en pantalla y ticket.
+- El resumen excluye únicamente servicios de entrega que Cocina ya resolvió a
+  cero unidades, sin marca de comida, ficha de hamburguesa ni advertencias.
+  Delivery permanece en el detalle. No se filtran alimentos, bebidas ni salsas
+  para hacer pasar una orden mixta como si fuera solamente de hamburguesas.
+- Se conservan la agrupación 2 + 1, las cantidades guardadas, el contador interno
+  de preparaciones y las advertencias de recetas incompletas o contradictorias.
+  No se escriben pedidos ni se modifica inventario, cobros o acciones de otros módulos.
+- Pruebas: caso reconstruido 4766, entrega antes/después, nombres de servicio,
+  singular/plural/sin papas, solo delivery, órdenes mixtas, advertencias y render
+  real de pantalla/ticket. Verificar visualmente después del despliegue.
+- Validación local: las nuevas pruebas reprodujeron el fallo antes del cambio;
+  después, las 72 pruebas de Cocina, ESLint y TypeScript de producción aprobaron.
+
 ## Notas importantes de pedido — 2026-12-09
 
 - La nota general guardada (`order.notes`) se muestra completa, sin reinterpretar

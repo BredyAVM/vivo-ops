@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import './take-order.test.mts';
-import { tenOklahomas, realBurger } from './burger-ticket.test.mts';
+import { tenOklahomas, realBurger, order4766Items } from './burger-ticket.test.mts';
 import * as burgerTicket from '../../src/lib/kitchen/burger-ticket.ts';
 import {
   getKitchenShiftDateBounds,
@@ -474,7 +474,7 @@ test('the actual Kitchen JSX renders the same corrected quantities and review wa
   assert.equal((named.match(/Loyal septiembre 2026/g) ?? []).length, 2);
 });
 
-function renderOrderNote(notes: string | null) {
+function renderOrderNote(notes: string | null, overrides: Partial<KitchenOrder> = {}) {
   const order: KitchenOrder = {
     id: 4636, orderNumber: 'EV-test', displayNumber: '4636', status: 'confirmed',
     clientName: 'Prueba Cocina', clientPhone: null, fulfillment: 'delivery', deliveryAddress: null,
@@ -482,6 +482,7 @@ function renderOrderNote(notes: string | null) {
     sentToKitchenAt: null, kitchenStartedAt: null, readyAt: null, etaMinutes: null,
     items: [{ id: 1, qty: 1, name: 'Evento personalizado', crmPlayName: null,
       presentation: getKitchenItemPresentation({ qty: 1, name: 'Evento personalizado', unitsPerService: 0, notes: null }) }],
+    ...overrides,
   };
   const before = structuredClone(order);
   const html = renderToStaticMarkup(createElement(loadKitchenClient(), {
@@ -490,6 +491,16 @@ function renderOrderNote(notes: string | null) {
   assert.deepEqual(order, before, 'rendering must not change the saved order');
   return html;
 }
+
+test('4766 renders separate burger/fries totals on screen and ticket instead of 5 preparations, keeping delivery visible', () => {
+  const html = renderOrderNote(null, { id: 4766, orderNumber: '4766', displayNumber: '4766', items: order4766Items() });
+  assert.equal((html.match(/3 hamburguesas · 2 porciones de papas/g) ?? []).length, 2);
+  assert.equal((html.match(/Delivery 3/g) ?? []).length, 2);
+  assert.equal((html.match(/>2 × <\/strong>/g) ?? []).length, 2);
+  assert.equal((html.match(/>Muérdeme<\/strong>/g) ?? []).length, 2);
+  assert.equal((html.match(/>Oklahoma<\/strong>/g) ?? []).length, 2);
+  assert.doesNotMatch(html, />5<\/div>|>preparaciones<\/div>/);
+});
 
 test('order 4636 packaging note is prominent, complete and before products on screen and ticket', () => {
   const note = 'Presentar en 60 cajitas portapapas de cartón rotuladas con la marca VIVO Fritos, listas para servir, es decir; que debemos dejarla empacada en cada cajita una pieza por tipo y meter todo en cajas grandes para sus traslado.';

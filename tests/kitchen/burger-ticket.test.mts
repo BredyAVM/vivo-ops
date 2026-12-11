@@ -36,6 +36,63 @@ export function tenOklahomas() {
     i < 6 ? {} : i < 8 ? { removed: ['cheese'] } : { bacon: true }).item);
 }
 
+function deliveryItem(name = 'Delivery 3') {
+  return { id: 19071, qty: 1, name, crmPlayName: null,
+    presentation: getKitchenItemPresentation({ qty: 1, name, notes: null, unitsPerService: 0 }) };
+}
+
+// Reconstruct the audited preparation of 4766 without customer data or live writes.
+export function order4766Items() {
+  return [
+    realBurger(19068, { name: 'Muérdeme', variant: 'single_fries' }).item,
+    realBurger(19069, { name: 'Muérdeme', variant: 'single_fries' }).item,
+    realBurger(19070, { name: 'Oklahoma', variant: 'single' }).item,
+    deliveryItem(),
+  ];
+}
+
+test('4766 keeps 3 burgers and 2 fries in its summary despite Delivery 3, without changing saved quantities', () => {
+  const items = order4766Items();
+  const before = structuredClone(items);
+  assert.equal(kitchenBurgerOrderSummary(items), '3 hamburguesas · 2 porciones de papas');
+  assert.equal(kitchenBurgerOrderSummary(items.slice(0, 3)), kitchenBurgerOrderSummary(items));
+  assert.deepEqual(groupKitchenTicketItems(items).map(row => row.quantity), [2, 1, 1]);
+  assert.deepEqual(items.map(item => item.presentation.preparedUnits), [2, 2, 1, 0]);
+  assert.deepEqual(items, before);
+});
+
+test('delivery services in any position do not count as burgers or suppress singular and no-fries summaries', () => {
+  for (const name of ['Delivery', 'Delivery 1', 'Delivery 3', 'Envío', 'Envio', 'Entrega']) {
+    const delivery = deliveryItem(name);
+    for (const variant of ['single', 'single_fries']) {
+      const burger = realBurger(1, { variant }).item;
+      const expected = variant === 'single' ? '1 hamburguesa · sin papas' : '1 hamburguesa · 1 porción de papas';
+      assert.equal(kitchenBurgerOrderSummary([delivery, burger]), expected);
+      assert.equal(kitchenBurgerOrderSummary([burger, delivery]), expected);
+    }
+    assert.equal(kitchenBurgerOrderSummary([delivery]), null);
+  }
+  assert.equal(kitchenBurgerOrderSummary([]), null);
+});
+
+test('delivery exclusion never hides food, unverified quantities or mixed-order content', () => {
+  const burger = realBurger(1).item;
+  const delivery = deliveryItem();
+  const others = [
+    { ...delivery, presentation: { ...delivery.presentation, quantityWarning: 'Revisar' } },
+    { ...delivery, presentation: { ...delivery.presentation, totalUnits: 1, preparedUnits: 1 } },
+    { ...delivery, presentation: { ...delivery.presentation, brand: 'muerdeme' as const } },
+    ...['Single Pack', 'Agua', 'Salsa Tártara', 'Papas fritas'].map(name => ({
+      ...delivery, name, presentation: getKitchenItemPresentation({ qty: 1, name, notes: null, unitsPerService: 1 }),
+    })),
+  ];
+  for (const item of others) assert.equal(kitchenBurgerOrderSummary([burger, item, delivery]), null);
+  assert.equal(kitchenBurgerOrderSummary([{ ...burger, qty: 2 }, delivery]), null);
+  assert.equal(kitchenBurgerOrderSummary([
+    { ...burger, presentation: { ...burger.presentation, quantityWarning: 'Revisar' } }, delivery,
+  ]), null);
+});
+
 test('WhatsApp groups the same 6/2/2 preparations as Kitchen, prices each group and keeps VIVO lines', () => {
   const burgers = Array.from({length: 10}, (_, i) => realBurger(i,
     i < 6 ? {} : i < 8 ? {removed: ['cheese']} : {bacon: true}));
