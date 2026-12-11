@@ -1,5 +1,8 @@
 'use client';
 
+import InventoryRecountAttribution from '@/app/app/inventory/InventoryRecountAttribution';
+import type { RecountAttribution } from '@/app/app/inventory/count-presentation';
+
 import Link from 'next/link';
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
@@ -48,6 +51,7 @@ export type MasterInventoryItem = {
 };
 
 export type MasterInventoryCount = {
+  recountAttribution: RecountAttribution | null;
   id: number;
   countKind: string;
   status: string;
@@ -608,6 +612,7 @@ export default function MasterInventoryClient({
                 >
                   <div className="font-bold text-white">{inventoryCountTitle({ countKind: count.countKind, createdAt: count.createdAt, shiftBusinessDate: count.shiftBusinessDate })}</div>
                   <div className="mt-1 text-xs text-[#C5A5AB]">{inventoryCountFolio(count.id)} · {countItemSummary(count)}</div>
+                  <InventoryRecountAttribution attribution={count.recountAttribution} />
                 </Link>
               ))}
             </div>
@@ -1226,6 +1231,7 @@ function CountCard({ count, actionLabel }: { count: MasterInventoryCount; action
       </div>
       <p className="mt-3 text-sm leading-5 text-[#B5B5C0]">{countItemSummary(count)}</p>
       <div className="mt-2 text-xs text-[#858591]">{inventoryCountFolio(count.id)} · {count.lineCount} ítems · {count.varianceCount} diferencias · {count.status === 'open' ? `vence ${formatDate(count.dueAt)}` : formatDate(count.submittedAt ?? count.reviewedAt ?? count.createdAt)}</div>
+      <InventoryRecountAttribution attribution={count.recountAttribution} />
       {count.notes ? <p className="mt-2 line-clamp-2 text-xs leading-5 text-[#A6A6B2]">{count.notes}</p> : null}
       <Link href={`/app/inventory/counts/${count.id}`} prefetch={false} className="mt-3 inline-flex text-sm font-bold text-[#FEEF00] hover:underline">{actionLabel} →</Link>
     </article>

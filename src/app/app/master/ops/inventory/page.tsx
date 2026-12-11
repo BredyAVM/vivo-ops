@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import { getAuthContext, isMasterOrAdminRole, resolveHomePath } from '@/lib/auth';
 import { inventoryDisplayText, inventoryUnitLabel } from '@/app/app/inventory/display';
 import { mapInventoryCoveragePlan } from '@/lib/inventory/coverage-plan';
+import { inventoryCountVisibleNotes, inventoryRecountAttribution } from '@/app/app/inventory/count-presentation';
 import MasterInventoryClient, {
   type MasterInventoryAlert,
   type MasterInventoryCount,
@@ -107,6 +108,8 @@ type InventoryProductRow = {
 };
 
 type CountHeaderRow = {
+  requested_by: unknown;
+  submitted_by: unknown;
   id: number | string;
   count_kind: string;
   status: string;
@@ -187,12 +190,12 @@ export default async function MasterInventoryPage({ searchParams }: { searchPara
       .order('name', { ascending: true }),
     ctx.supabase
       .from('inventory_counts')
-      .select('id,count_kind,status,responsible_role,parent_count_id,due_at,submitted_at,reviewed_at,notes,created_at,shift_business_date')
+      .select('id,count_kind,status,responsible_role,parent_count_id,due_at,submitted_at,reviewed_at,notes,created_at,shift_business_date,requested_by:profiles!inventory_counts_requested_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
       .in('status', ['open', 'submitted', 'recount_requested'])
       .order('created_at', { ascending: false }),
     ctx.supabase
       .from('inventory_counts')
-      .select('id,count_kind,status,responsible_role,parent_count_id,due_at,submitted_at,reviewed_at,notes,created_at,shift_business_date')
+      .select('id,count_kind,status,responsible_role,parent_count_id,due_at,submitted_at,reviewed_at,notes,created_at,shift_business_date,requested_by:profiles!inventory_counts_requested_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
       .order('created_at', { ascending: false })
       .limit(40),
   ]);
@@ -402,13 +405,14 @@ export default async function MasterInventoryPage({ searchParams }: { searchPara
       return {
         id: Number(count.id),
         countKind: count.count_kind,
+        recountAttribution: inventoryRecountAttribution(count),
         status: count.status,
         responsibleRole: count.responsible_role,
         parentCountId: count.parent_count_id == null ? null : Number(count.parent_count_id),
         dueAt: count.due_at,
         submittedAt: count.submitted_at,
         reviewedAt: count.reviewed_at,
-        notes: count.notes == null ? null : inventoryDisplayText(count.notes),
+        notes: inventoryCountVisibleNotes(count),
         createdAt: count.created_at,
         shiftBusinessDate: count.shift_business_date,
         lineCount: countLines.length,

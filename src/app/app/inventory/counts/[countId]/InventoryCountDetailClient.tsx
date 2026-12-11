@@ -4,6 +4,8 @@ import Link from '@/components/navigation/ContextLink';
 import { useWorkspaceRouter as useRouter } from '@/components/navigation/useWorkspaceRouter';
 import { useMemo, useState, useTransition } from 'react';
 import { parseDecimalInput } from '@/lib/number-input';
+import InventoryRecountAttribution from '../../InventoryRecountAttribution';
+import type { RecountAttribution } from '../../count-presentation';
 import {
   cancelInventoryOpenCountAction,
   requestSupplementalInventoryRecountAction,
@@ -18,6 +20,7 @@ import {
 } from '../../count-presentation';
 
 export type InventoryCountDetail = {
+  recountAttribution: RecountAttribution | null;
   id: number;
   countKind: string;
   status: string;
@@ -31,6 +34,7 @@ export type InventoryCountDetail = {
 };
 
 export type InventoryCountDetailLine = {
+  countedByName: string | null;
   id: number;
   inventoryItemId: number;
   itemName: string;
@@ -48,6 +52,7 @@ export type InventoryCountDetailLine = {
 };
 
 export type InventoryCountChild = {
+  recountAttribution: RecountAttribution | null;
   id: number;
   status: string;
 };
@@ -286,6 +291,7 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
             Folio {inventoryCountFolio(count.id)} · Creado {formatDate(count.createdAt)} · Responsable{' '}
             {displayLabel(inventoryRoleLabels, count.responsibleRole)}
           </p>
+          <InventoryRecountAttribution attribution={count.recountAttribution} />
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="rounded-full border border-[#343444] bg-[#171720] px-3 py-1 text-sm text-[#D1D1DA]">
@@ -322,6 +328,7 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
           {childrenCounts.map((child) => (
             <Link key={child.id} href={`/app/inventory/counts/${child.id}`} prefetch={false} className="text-sky-300">
               Reconteo · {inventoryCountFolio(child.id)} · {statusLabels[child.status] ?? child.status}
+              <InventoryRecountAttribution attribution={child.recountAttribution} />
             </Link>
           ))}
         </div>
@@ -407,6 +414,9 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
                         className="w-36 rounded-lg border border-[#343444] bg-[#0D0D12] px-3 py-2 text-right text-white outline-none focus:border-[#FFFF00]/70 disabled:opacity-60"
                       />
                     ) : formatQuantity(line.countedQuantityUnits)}
+                    {line.countedQuantityUnits != null && line.countedByName ? (
+                      <div className="mt-1 text-xs font-normal text-[#A6A6B2]">Contó: {line.countedByName}</div>
+                    ) : null}
                   </td>
                   <td className={`px-4 py-3 text-right font-semibold ${differenceClass(line.countedQuantityUnits == null ? null : line.countedQuantityUnits - line.originalExpectedQuantityUnits)}`}>
                     {count.status === 'open' || line.countedQuantityUnits == null ? '—' : (

@@ -11,6 +11,9 @@ import {parseDecimalInput} from '../../src/lib/number-input.ts';
 const source=readFileSync(new URL('../../src/app/app/inventory/counts/[countId]/InventoryCountDetailClient.tsx',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const nativeRequire=createRequire(import.meta.url);
+const attributionSource=readFileSync(new URL('../../src/app/app/inventory/InventoryRecountAttribution.tsx',import.meta.url),'utf8');
+const attributionExports:{default?:ComponentType<Record<string,unknown>>}={};
+new Function('require','exports',ts.transpileModule(attributionSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX}}).outputText)(nativeRequire,attributionExports);
 const exports:{default?:ComponentType<Record<string,unknown>>}={};
 new Function('require','exports',compiled)((name:string)=>{
  if(name==='react'||name==='react/jsx-runtime')return nativeRequire(name);
@@ -20,6 +23,7 @@ new Function('require','exports',compiled)((name:string)=>{
  if(name==='../../actions')return {};
  if(name==='../../display')return display;
  if(name==='../../count-presentation')return presentation;
+ if(name==='../../InventoryRecountAttribution')return attributionExports;
  throw Error('Unexpected dependency '+name);
 },exports);
 const count={id:562,countKind:'recount',status:'submitted',responsibleRole:'kitchen',parentCountId:561,
@@ -49,4 +53,15 @@ test('kitchen and opening messaging no longer claim stock changed on submission'
  assert.doesNotMatch(kitchen,/existencia ya quedó ajustada|quedó aplicado/);
  assert.match(kitchen,/Máster apruebe cada ítem/);
  assert.doesNotMatch(opening,/Al presentar, el saldo pasa/);
+});
+
+test('detail separates automatic request, actual counter and manual child requester',()=>{
+ const automatic=presentation.inventoryRecountAttribution({count_kind:'recount',notes:'Segunda verificación ciega automática de bebidas con diferencias.',requested_by:{full_name:'Anyeli'},submitted_by:{full_name:'Anyeli'},submitted_at:'2026-12-11T18:29:00Z'});
+ const manual=presentation.inventoryRecountAttribution({count_kind:'recount',notes:null,requested_by:{full_name:'Jacqueline'},submitted_by:{full_name:'Anyeli'},submitted_at:'2026-12-11T18:32:00Z'});
+ const text=render({count:{...count,recountAttribution:automatic},lines:[{...line,countedByName:'Anyeli'}],childrenCounts:[{id:593,status:'submitted',recountAttribution:manual}]}).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');
+ assert.match(text,/Solicitado automáticamente por el sistema/);
+ assert.match(text,/Solicitado por: Jacqueline/);
+ assert.match(text,/Reconteo realizado por: Anyeli/);
+ assert.match(text,/Contó: Anyeli/);
+ assert.doesNotMatch(text,/Solicitado por: Anyeli/);
 });

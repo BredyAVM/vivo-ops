@@ -14,7 +14,8 @@ test('physical counts remain evidence until individual approval',async t=>{
  const db=new PGlite();
  try{
   for(const file of ['tests/brands/fixtures/foundation-schema.sql','tests/inventory/fixtures/count-schema.sql',
-    'tests/inventory/fixtures/count-functions-before-approval.sql','tests/inventory/fixtures/count-support-before-approval.sql',migration])
+    'tests/inventory/fixtures/count-functions-before-approval.sql','tests/inventory/fixtures/count-support-before-approval.sql',migration,
+    'supabase/migrations/20261211191802_inventory_recount_actor_names_v1.sql'])
     await db.exec(readFileSync(file,'utf8'));
   await db.exec(`insert into public.profiles(id) values('${kitchen}');insert into public.user_roles values('${kitchen}','kitchen');
     create trigger guard_child before update of status on public.inventory_counts for each row execute function app_private.inventory_guard_unresolved_child_acceptance_v1();
@@ -96,7 +97,11 @@ test('physical counts remain evidence until individual approval',async t=>{
     const c=await val<{inventory_count_id:number,recount_inventory_count_id:number}>("select public.inventory_submit_shift_count_with_recount_v1($1,$2::jsonb,null,null) v",[op,JSON.stringify(lines([[a,23]]))]);
     assert.ok(c.recount_inventory_count_id);assert.equal(await stock(a),24);
     await assert.rejects(()=>accept(c.inventory_count_id),/reconteo vinculado/);
-    await resubmit(c.recount_inventory_count_id,[[a,23]]);assert.equal(await stock(a),24);await accept(c.recount_inventory_count_id);assert.equal(await stock(a),23);
+    await auth(kitchen);
+    await val('select public.inventory_submit_staged_recount_v1($1,$2,$3::jsonb,$4) v',
+      [randomUUID(),c.recount_inventory_count_id,JSON.stringify(lines([[a,23]])),'Revisada la reserva']);
+    assert.match(String(await val('select notes v from inventory_counts where id=$1',[c.recount_inventory_count_id])),/^Segunda verificación ciega automática de bebidas[^\n]*\nRevisada la reserva$/);
+    assert.equal(await stock(a),24);await accept(c.recount_inventory_count_id);assert.equal(await stock(a),23);
     await accept(c.inventory_count_id);assert.equal(await stock(a),23);
   });
   await t.test('opening requires approval, including a recount of an inactive draft',async()=>{

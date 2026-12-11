@@ -1,4 +1,5 @@
 import { getAuthContext } from '@/lib/auth';
+import { inventoryCountVisibleNotes, inventoryRecountAttribution } from '@/app/app/inventory/count-presentation';
 import { inventoryDisplayText, inventoryUnitLabel } from '@/app/app/inventory/display';
 import KitchenInventoryCountClient, {
   type KitchenCountItem,
@@ -76,7 +77,7 @@ export default async function KitchenInventoryCountsPage() {
     ctx.supabase.rpc('inventory_receipt_workspace_v1'),
     ctx.supabase
       .from('inventory_counts')
-      .select('id,count_kind,status,created_by_user_id,due_at,notes,created_at,shift_business_date,created_by:profiles!inventory_counts_created_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
+      .select('id,count_kind,status,created_by_user_id,due_at,notes,created_at,submitted_at,shift_business_date,created_by:profiles!inventory_counts_created_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
       .eq('status', 'open')
       .eq('responsible_role', 'kitchen')
       .in('count_kind', ['requested', 'recount', 'periodic', 'shift_change'])
@@ -153,16 +154,34 @@ export default async function KitchenInventoryCountsPage() {
   const itemById = new Map(allItems.map((item) => [item.id, item]));
 
   const rawOpenCounts = (openCountsResult.data ?? []) as CountHeaderRow[];
+  const rawRecentCounts = (recentCountsResult.data ?? []) as CountHeaderRow[];
+  const recountIds = [...new Set([...rawOpenCounts, ...rawRecentCounts]
+    .filter((count) => count.count_kind === 'recount').map((count) => Number(count.id)))];
   const openCountIds = rawOpenCounts.map((count) => Number(count.id));
-  const linesResult = openCountIds.length
-    ? await ctx.supabase
-        .from('inventory_count_lines')
-        .select('id,inventory_count_id,inventory_item_id,note')
-        .in('inventory_count_id', openCountIds)
-        .eq('line_status', 'pending')
-        .order('id')
-    : { data: [], error: null };
-
+  // One scoped read: kitchen-only users cannot join other staff profiles.
+  const [recountNamesResult, linesResult] = await Promise.all([
+    recountIds.length
+      ? ctx.supabase.rpc('inventory_recount_actor_names_v1', { p_count_ids: recountIds })
+      : { data: [], error: null },
+    openCountIds.length
+      ? ctx.supabase.from('inventory_count_lines')
+          .select('id,inventory_count_id,inventory_item_id,note')
+          .in('inventory_count_id', openCountIds)
+          .eq('line_status', 'pending').order('id')
+      : { data: [], error: null },
+  ]);
+  if (recountNamesResult.error) throw new Error(`No se pudieron cargar los responsables de reconteos: ${recountNamesResult.error.message}`);
+  const recountNames = new Map<number, { requested_by_name: string | null; submitted_by_name: string | null }>(
+    (recountNamesResult.data ?? []).map((row: { inventory_count_id: number; requested_by_name: string | null; submitted_by_name: string | null }) => [Number(row.inventory_count_id), row]),
+  );
+  const recountAttribution = (count: CountHeaderRow) => {
+    const names = recountNames.get(Number(count.id));
+    return inventoryRecountAttribution({
+      ...count,
+      requested_by: { full_name: names?.requested_by_name },
+      submitted_by: { full_name: names?.submitted_by_name },
+    });
+  };
   if (linesResult.error) throw new Error(`No se pudieron cargar las líneas solicitadas: ${linesResult.error.message}`);
 
   const linesByCount = new Map<number, CountLineRow[]>();
@@ -173,10 +192,11 @@ export default async function KitchenInventoryCountsPage() {
   }
 
   const openCounts: KitchenOpenCount[] = rawOpenCounts.map((count) => ({
+    recountAttribution: recountAttribution(count),
     id: Number(count.id),
     countKind: count.count_kind as KitchenOpenCount['countKind'],
     dueAt: count.due_at,
-    notes: count.notes == null ? null : inventoryDisplayText(count.notes),
+    notes: inventoryCountVisibleNotes(count),
     createdAt: count.created_at,
     shiftBusinessDate: count.shift_business_date,
     openedByName: inventoryDisplayText(
@@ -192,7 +212,8 @@ export default async function KitchenInventoryCountsPage() {
     }),
   }));
 
-  const recentCounts: KitchenRecentCount[] = ((recentCountsResult.data ?? []) as CountHeaderRow[]).map((count) => ({
+  const recentCounts: KitchenRecentCount[] = rawRecentCounts.map((count) => ({
+    recountAttribution: recountAttribution(count),
     id: Number(count.id),
     countKind: count.count_kind,
     status: count.status,

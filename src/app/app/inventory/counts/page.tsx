@@ -1,10 +1,12 @@
 import Link from '@/components/navigation/ContextLink';
 import { getAuthContext } from '@/lib/auth';
+import InventoryRecountAttribution from '../InventoryRecountAttribution';
 import { displayLabel, inventoryRoleLabels } from '../display';
 import {
   inventoryCountFolio,
   inventoryCountKindLabels,
   inventoryCountTitle,
+  inventoryRecountAttribution,
 } from '../count-presentation';
 
 type InventoryCountRow = {
@@ -17,6 +19,9 @@ type InventoryCountRow = {
   reviewed_at: string | null;
   created_at: string;
   shift_business_date: string | null;
+  notes: string | null;
+  requested_by: unknown;
+  submitted_by: unknown;
 };
 
 const kindLabels = inventoryCountKindLabels;
@@ -48,7 +53,7 @@ export default async function InventoryCountsPage() {
 
   const { data, error } = await ctx.supabase
     .from('inventory_counts')
-    .select('id,count_kind,status,responsible_role,due_at,submitted_at,reviewed_at,created_at,shift_business_date')
+    .select('id,count_kind,status,responsible_role,due_at,submitted_at,reviewed_at,created_at,shift_business_date,notes,requested_by:profiles!inventory_counts_requested_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
     .order('created_at', { ascending: false })
     .limit(100);
 
@@ -118,6 +123,7 @@ export default async function InventoryCountsPage() {
                         })}
                       </Link>
                       <div className="mt-1 text-xs font-normal text-[#858591]">Folio {inventoryCountFolio(count.id)}</div>
+                      <InventoryRecountAttribution attribution={inventoryRecountAttribution(count)} />
                     </td>
                     <td className="px-4 py-3">{kindLabels[count.count_kind] ?? count.count_kind}</td>
                     <td className="px-4 py-3">{statusLabels[count.status] ?? count.status}</td>

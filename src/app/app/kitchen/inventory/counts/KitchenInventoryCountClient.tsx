@@ -1,5 +1,8 @@
 'use client';
 
+import InventoryRecountAttribution from '@/app/app/inventory/InventoryRecountAttribution';
+import type { RecountAttribution } from '@/app/app/inventory/count-presentation';
+
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { parseDecimalInput } from '@/lib/number-input';
@@ -31,6 +34,7 @@ export type KitchenCountItem = {
 };
 
 export type KitchenOpenCount = {
+  recountAttribution: RecountAttribution | null;
   id: number;
   countKind: 'requested' | 'recount' | 'periodic' | 'shift_change';
   dueAt: string | null;
@@ -43,6 +47,7 @@ export type KitchenOpenCount = {
 };
 
 export type KitchenRecentCount = {
+  recountAttribution: RecountAttribution | null;
   id: number;
   countKind: string;
   status: string;
@@ -545,6 +550,7 @@ export default function KitchenInventoryCountClient({
                     ? ` · ${inventoryCountFolio(count.id)} · abierto por ${count.openedByName}`
                     : ` · vence ${formatDate(count.dueAt)}`}
                 </div>
+                <InventoryRecountAttribution attribution={count.recountAttribution} />
                 {count.notes ? <div className="mt-2 text-xs leading-5 text-amber-100/80">{count.notes}</div> : null}
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
                   {count.canCancel ? (
@@ -588,6 +594,7 @@ export default function KitchenInventoryCountClient({
                   ? periodicPrograms.find((program) => program.frequency === selectedFrequency)?.label
                   : 'Selecciona el tipo de inventario'}
           </div>
+          <InventoryRecountAttribution attribution={selectedRequest?.recountAttribution} />
         </div>
         {selectedRequest || selectedFrequency ? (
           <div className="flex flex-wrap gap-2">
@@ -894,6 +901,7 @@ function RecentCounts({ counts }: { counts: KitchenRecentCount[] }) {
                   ? `${inventoryCountFolio(count.id)} · abierto por ${count.openedByName} · presentado por ${count.submittedByName} ${formatDate(count.submittedAt)}`
                   : `${inventoryCountFolio(count.id)} · ${formatDate(count.submittedAt ?? count.createdAt)}`}
               </div>
+              <InventoryRecountAttribution attribution={count.recountAttribution} />
             </div>
             <span className="rounded-full border border-[#3A3A48] px-2.5 py-1 text-xs text-[#C4C4CE]">
               {statusLabels[count.status] ?? count.status}

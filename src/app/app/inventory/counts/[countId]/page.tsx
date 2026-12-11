@@ -6,6 +6,7 @@ import InventoryCountDetailClient, {
 } from './InventoryCountDetailClient';
 import { getAuthContext } from '@/lib/auth';
 import { inventoryDisplayText, inventoryUnitLabel } from '../../display';
+import { inventoryCountProfileName, inventoryCountVisibleNotes, inventoryRecountAttribution } from '../../count-presentation';
 
 type PageProps = {
   params: Promise<{ countId: string }>;
@@ -40,7 +41,7 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
   const [countResult, linesResult, childrenResult, referencesResult] = await Promise.all([
     ctx.supabase
       .from('inventory_counts')
-      .select('id,count_kind,status,responsible_role,parent_count_id,notes,created_at,submitted_at,reviewed_at,shift_business_date')
+      .select('id,count_kind,status,responsible_role,parent_count_id,notes,created_at,submitted_at,reviewed_at,shift_business_date,requested_by:profiles!inventory_counts_requested_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
       .eq('id', countId)
       .maybeSingle(),
     ctx.supabase
@@ -53,13 +54,14 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
         difference_quantity_units,
         line_status,
         note,
+        counted_by:profiles!inventory_count_lines_counted_by_user_id_fkey(full_name),
         inventory_items!inventory_count_lines_inventory_item_id_fkey(name,unit_name,current_stock_units,inventory_group,primary_count_location_code)
       `)
       .eq('inventory_count_id', countId)
       .order('id', { ascending: true }),
     ctx.supabase
       .from('inventory_counts')
-      .select('id,status')
+      .select('id,status,count_kind,notes,submitted_at,requested_by:profiles!inventory_counts_requested_by_user_id_fkey(full_name),submitted_by:profiles!inventory_counts_submitted_by_user_id_fkey(full_name)')
       .eq('parent_count_id', countId)
       .order('id', { ascending: true }),
     ctx.supabase.rpc('inventory_count_reference_context_v1', { p_count_id: countId }),
@@ -74,11 +76,12 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
   const rawCount = countResult.data;
   const count: InventoryCountDetail = {
     id: Number(rawCount.id),
+    recountAttribution: inventoryRecountAttribution(rawCount),
     countKind: String(rawCount.count_kind),
     status: String(rawCount.status),
     responsibleRole: String(rawCount.responsible_role),
     parentCountId: rawCount.parent_count_id == null ? null : Number(rawCount.parent_count_id),
-    notes: rawCount.notes == null ? null : inventoryDisplayText(String(rawCount.notes)),
+    notes: inventoryCountVisibleNotes(rawCount),
     createdAt: String(rawCount.created_at),
     submittedAt: rawCount.submitted_at == null ? null : String(rawCount.submitted_at),
     reviewedAt: rawCount.reviewed_at == null ? null : String(rawCount.reviewed_at),
@@ -100,6 +103,7 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
     const inventoryItemId = Number(rawLine.inventory_item_id);
     return {
       id: Number(rawLine.id),
+      countedByName: inventoryCountProfileName(rawLine.counted_by),
       inventoryItemId,
       itemName: inventoryDisplayText(String(inventoryItem?.name ?? `Ítem #${inventoryItemId}`)),
       unitName: inventoryUnitLabel(String(inventoryItem?.unit_name ?? 'unidad')),
@@ -121,6 +125,7 @@ export default async function InventoryCountDetailPage({ params }: PageProps) {
 
   const childrenCounts: InventoryCountChild[] = (childrenResult.data ?? []).map((child) => ({
     id: Number(child.id),
+    recountAttribution: inventoryRecountAttribution(child),
     status: String(child.status),
   }));
 
