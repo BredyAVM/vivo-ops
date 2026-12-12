@@ -1,4 +1,5 @@
 "use client";
+import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded, shippingLabel } from '@/lib/brands/muerdeme-shipping';
 import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, isNewDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
 import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
 
@@ -546,6 +547,7 @@ export default function MasterOpsOrderEditor({
       const amount = item.couponSourceAmount ?? product?.sourcePriceAmount ?? 0;
       return { benefitId: Number(item.crmPlayBenefitId), grossUsd: (currency === 'VES' ? amount / fxRate : amount) * item.qty };
     })) : [], [currentCrmContext, form?.items, catalogById, fxRate]);
+  const freeShipping = !!form && burgerShipping(form.fulfillment, form.deliveryDate, form.items);
   const calculatedItems = useMemo(
     () => (form?.items ?? []).map((item) => {
       const quote = item.crmPlayMemberId ? couponQuotes.find(q => q.benefitId === item.crmPlayBenefitId) : null;
@@ -553,10 +555,15 @@ export default function MasterOpsOrderEditor({
       const original = data?.order.items.find((row) => row.orderItemId === item.orderItemId);
       const preserved = preservedAgreedPriceSnapshot(item, original, Number(data?.order.fxRate || 0)) ??
         (!isAdmin ? preservedApprovedPriceSnapshot(item, original, true) ?? preservedOperationalSnapshot(item, original) : null);
-      return preserved ? { ...item, unitPriceUsdSnapshot: preserved.unitUsd, lineTotalUsd: preserved.lineUsd,
+      const result = preserved ? { ...item, unitPriceUsdSnapshot: preserved.unitUsd, lineTotalUsd: preserved.lineUsd,
         unitPriceBsSnapshot: preserved.unitBs, lineTotalBsSnapshot: preserved.lineBs } : recalculateItem(item, fxRate);
+      if (!promoTariff(item) || shippingFunded(item)) return result;
+      const price = shippingPrice(freeShipping, item, {unitUsd: result.unitPriceUsdSnapshot, lineUsd: result.lineTotalUsd,
+        unitBs: result.unitPriceBsSnapshot ?? 0, lineBs: result.lineTotalBsSnapshot ?? 0}, fxRate);
+      return {...result, unitPriceUsdSnapshot:price.unitUsd, lineTotalUsd:price.lineUsd,
+        unitPriceBsSnapshot:price.unitBs, lineTotalBsSnapshot:price.lineBs};
     }),
-    [form?.items, fxRate, data?.order.items, data?.order.fxRate, isAdmin, couponQuotes]
+    [form?.items, fxRate, data?.order.items, data?.order.fxRate, isAdmin, couponQuotes, freeShipping]
   );
 
   const crmAdvisorMatches = Boolean(currentCrmContext?.advisorUserId &&
@@ -1200,6 +1207,10 @@ export default function MasterOpsOrderEditor({
   async function saveOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!form) return;
+    if (freeShipping && form.items.some(line => promoTariff(line) && shippingFunded(line))) {
+      setError(shippingConflict);
+      return;
+    }
     if (!canSave) {
       if (validationIssues[0]) focusIssue(validationIssues[0]);
       return;
@@ -1957,6 +1968,7 @@ export default function MasterOpsOrderEditor({
                                 <div className="mt-1 text-xs text-[#8A8A96]">
                                   Unit. {money(item.unitPriceUsdSnapshot)} / {bs(itemUnitBs)}
                                 </div>
+                                {freeShipping && promoTariff(item) ? <div className="mt-1 text-xs text-emerald-200">{shippingFunded(item) ? shippingConflict : shippingLabel}</div> : null}
                                 {isCrmBenefit ? <div className="mt-1 text-xs text-emerald-200">Jugada: {item.crmPlayName || "Beneficio CRM"} · {item.lineTotalUsd > 0 ? `Diferencia del cliente ${money(item.lineTotalUsd)}` : "Precio exonerado"}</div> : null}
                                 {visibleDetailLines.length > 0 ? (
                                   <div className="mt-2 space-y-1 border-l border-[#242433] pl-3 text-sm text-[#D8D8DE]">

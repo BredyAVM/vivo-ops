@@ -1,4 +1,5 @@
 "use server";
+import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded } from '@/lib/brands/muerdeme-shipping';
 import { mapAutomaticPrefriedUses, type AutomaticPrefriedUse } from '@/lib/inventory/automatic-prefried';
 import { isSalesChannel, type SalesChannel } from "@/lib/clients/commercial-classification";
 import { countsTowardCrmMinimum } from "@/lib/crm/benefit-eligibility";
@@ -2221,6 +2222,8 @@ async function prepareMasterOpsOrderSave(
   if (!isAdmin && hasUnauthorizedPriceChange(preparedItems.filter(item => !item.crmPlayMemberId), [...approvedPricesById.values()], true)) {
     throw new Error(APPROVED_PRICE_CHANGE_MESSAGE);
   }
+  const freeShipping = burgerShipping(input.fulfillment, input.deliveryDate, preparedItems);
+  if (freeShipping && preparedItems.some(line => promoTariff(line) && shippingFunded(line))) throw new Error(shippingConflict);
   const recalculatedItems = preparedItems.map((item) => {
     const couponQuote = item.crmPlayMemberId ? couponQuotes.find(quote => quote.benefitId === item.crmPlayBenefitId) : null;
     if (couponQuote) {
@@ -2232,18 +2235,18 @@ async function prepareMasterOpsOrderSave(
     const original = approvedPricesById.get(Number(item.orderItemId));
     const preserved = preservedAgreedPriceSnapshot(item, original, currentFxRate) ??
       (!isAdmin ? preservedApprovedPriceSnapshot(item, original, true) ?? preservedOperationalSnapshot(item, original) : null);
-    const snapshot = preserved ?? calculateOrderLineSnapshot({
+    const snapshot = shippingPrice(freeShipping, item, preserved ?? calculateOrderLineSnapshot({
       sourceCurrency: item.sourcePriceCurrency,
       sourceAmount: item.sourcePriceAmount,
       quantity: item.qty,
       fxRate: effectiveFxRate,
       overrideUnitUsd: item.adminPriceOverrideCurrency ? null : item.adminPriceOverrideUsd,
       fallbackUnitUsd: item.unitPriceUsdSnapshot,
-    });
+    }), effectiveFxRate);
     return {
       ...item,
       unitPriceUsdSnapshot:
-        preserved ? preserved.unitUsd : item.adminPriceOverrideUsd == null ? snapshot.unitUsd : item.unitPriceUsdSnapshot,
+        preserved || item.adminPriceOverrideUsd == null ? snapshot.unitUsd : item.unitPriceUsdSnapshot,
       lineTotalUsd: snapshot.lineUsd,
       lineTotalBsSnapshot: snapshot.lineBs,
     };

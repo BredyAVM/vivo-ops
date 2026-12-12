@@ -1,4 +1,5 @@
 'use server';
+import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded } from '@/lib/brands/muerdeme-shipping';
 
 import { preserveAdvisorCommissionWorkflowSnapshot } from '@/lib/commissions/workflow-snapshot';
 import * as configurationCommands from '@/lib/admin-config/canonical-actions';
@@ -7335,15 +7336,17 @@ export async function createOrderAction(input: {
 
   const fxRateNumber = Math.max(0, Number(input.fxRate || 0));
 
+  const freeShipping = burgerShipping(input.fulfillment, input.deliveryDate, input.items);
+  if (freeShipping && input.items.some(line => promoTariff(line) && shippingFunded(line))) throw new Error(shippingConflict);
   const itemSnapshots = input.items.map((item) =>
-    calculateOrderLineSnapshot({
+    shippingPrice(freeShipping, item, calculateOrderLineSnapshot({
       sourceCurrency: item.sourcePriceCurrency,
       sourceAmount: Number(item.sourcePriceAmount || 0),
       quantity: Number(item.qty || 0),
       fxRate: fxRateNumber,
       overrideUnitUsd: item.adminPriceOverrideCurrency ? null : item.adminPriceOverrideUsd,
       fallbackUnitUsd: Number(item.unitPriceUsdSnapshot || 0),
-    })
+    }), fxRateNumber)
   );
 
   const subtotalBs = itemSnapshots.reduce((sum, snapshot) => sum + snapshot.lineBs, 0);
@@ -8228,15 +8231,17 @@ export async function updateOrderAction(input: {
 
   const fxRateNumber = Math.max(0, Number(input.fxRate || 0));
 
+  const freeShipping = burgerShipping(input.fulfillment, input.deliveryDate, input.items);
+  if (freeShipping && input.items.some(line => promoTariff(line) && shippingFunded(line))) throw new Error(shippingConflict);
   const itemSnapshots = input.items.map((item) =>
-    preservedPriceById.get(Number(item.orderItemId)) ?? calculateOrderLineSnapshot({
+    shippingPrice(freeShipping, item, preservedPriceById.get(Number(item.orderItemId)) ?? calculateOrderLineSnapshot({
       sourceCurrency: item.sourcePriceCurrency,
       sourceAmount: Number(item.sourcePriceAmount || 0),
       quantity: Number(item.qty || 0),
       fxRate: fxRateNumber,
       overrideUnitUsd: item.adminPriceOverrideCurrency ? null : item.adminPriceOverrideUsd,
       fallbackUnitUsd: Number(item.unitPriceUsdSnapshot || 0),
-    })
+    }), fxRateNumber)
   );
 
   const subtotalBs = itemSnapshots.reduce((sum, snapshot) => sum + snapshot.lineBs, 0);

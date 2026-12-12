@@ -1,4 +1,5 @@
 'use client';
+import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded, shippingLabel } from '@/lib/brands/muerdeme-shipping';
 import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
 import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
 
@@ -1692,6 +1693,12 @@ export default function AdvisorOrderComposer({
       sourceAmount: Number(item.crm_benefit.catalogSourceAmount || 0),
     };
   }), [crmPurchaseEligible, draftItems, isEditingOrder, activeDraftId, couponQuotes]);
+  const shippingLines = useMemo(() => draftItems.map(item => ({
+    productId: item.product_id, skuSnapshot: item.sku_snapshot, qty: item.qty,
+    editableDetailLines: item.editable_detail_lines, sourcePriceAmount: item.source_price_amount,
+    crmPlayMemberId: item.crm_benefit?.playMemberId, rewardGrantId: item.reward?.grantId,
+  })), [draftItems]);
+  const freeShipping = burgerShipping(fulfillment, deliveryDate || (isAsap ? getTodayInputValue() : ''), shippingLines);
   const draftItemSnapshots = useMemo(
     () =>
       draftItems.map((item, index) => {
@@ -1711,9 +1718,9 @@ export default function AdvisorOrderComposer({
           fxRate: fxRateNumber,
           fallbackUnitUsd: Number(item.unit_price_usd_snapshot || 0),
         });
-        return fundedOrderSnapshot(base, item.reward, item.qty, fxRateNumber);
+        return shippingPrice(freeShipping, shippingLines[index], fundedOrderSnapshot(base, item.reward, item.qty, fxRateNumber), fxRateNumber);
       }),
-    [draftItems, effectiveDraftPricing, fxRateNumber, isEditingOrder, advisorRecalculationMode, originalEditSnapshot?.fxRate]
+    [draftItems, effectiveDraftPricing, fxRateNumber, isEditingOrder, advisorRecalculationMode, originalEditSnapshot?.fxRate, freeShipping, shippingLines]
   );
   useEffect(() => {
     if (!authUserId) return;
@@ -4038,6 +4045,10 @@ export default function AdvisorOrderComposer({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (freeShipping && shippingLines.some(line => promoTariff(line) && shippingFunded(line))) {
+      setError(shippingConflict);
+      return;
+    }
     if (catalogGiftBusyRef.current || catalogGiftChoices.length > 0) {
       setError('Termina de seleccionar la jugada del obsequio antes de guardar.');
       return;
@@ -4907,7 +4918,10 @@ export default function AdvisorOrderComposer({
                     </div>
                   </div>
 
-                  {!item.crm_benefit && item.product_type!=='gambit' && !hasMenuOrderDetails(item.editable_detail_lines) ? <RewardLineSelector
+                  {freeShipping && promoTariff(shippingLines[index]) ? <div className="mt-1 text-xs text-emerald-200">
+                    {shippingFunded(shippingLines[index]) ? shippingConflict : shippingLabel}
+                  </div> : null}
+                  {(!freeShipping || !promoTariff(shippingLines[index]) || item.reward) && !item.crm_benefit && item.product_type!=='gambit' && !hasMenuOrderDetails(item.editable_detail_lines) ? <RewardLineSelector
                     grants={rewardGrants} productId={item.product_id} quantity={item.qty}
                     grossUsd={calculateOrderLineSnapshot({sourceCurrency:item.source_price_currency,sourceAmount:item.source_price_amount,quantity:item.qty,fxRate:fxRateNumber}).lineUsd}
                     funding={item.reward} available={grant=>rewardDraftAvailable(grant,draftItems,rewardOrderReserved[grant.id]??0)}

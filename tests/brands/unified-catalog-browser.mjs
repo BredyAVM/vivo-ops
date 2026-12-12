@@ -108,20 +108,11 @@ try {
     assert.equal(await page.getByRole('region',{name:'Pedido agregado'}).innerText(),cart);
     await page.getByRole('button',{name:'Hamburguesas',exact:true}).click();
     await page.getByRole('button',{name:/Muérdeme.*Desde/}).click();await dialog.waitFor();
-    await dialog.getByRole('button',{name:'Degustaciones · ver cupos',exact:true}).click();
-    await dialog.getByLabel('Aplicar obsequio · incluye hamburguesa y papas',{exact:true}).check();
-    assert.ok(await dialog.getByText('USD 0,00',{exact:true}).isVisible());
-    assert.ok(await dialog.getByLabel(/Papas incluidas en el obsequio/).isDisabled());
-    await dialog.getByRole('combobox',{name:'Presentación',exact:true}).selectOption('double');
-    assert.ok(await dialog.getByText('USD 0,00',{exact:true}).isVisible());
-    await dialog.getByRole('combobox',{name:/Cantidad de Extra de tocineta/}).selectOption('1');
-    assert.ok(await dialog.getByText('USD 1,00',{exact:true}).isVisible());
-    await page.screenshot({path:join(output,`tasting-${width}.png`),fullPage:true});
-    await dialog.getByRole('button',{name:'Añadir al pedido',exact:true}).click();await dialog.waitFor({state:'hidden'});
-    const gifts=await page.getByRole('region',{name:'Pedido agregado'}).innerText();
-    assert.ok(gifts.includes('Degustación'));assert.ok(gifts.includes('US$ 1.00'));assert.ok(gifts.includes('US$ 7.99'));
+    assert.equal(await dialog.getByRole('button',{name:/Degustaciones/}).count(),0);
+    await dialog.getByRole('button',{name:'Cancelar',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.deepEqual(errors,[]);console.log(`PASS ${width}px: catalog, paid burger, standalone fries, drink, cancel/edit, five tasting allowances, free simple/double+fries, paid extra, no overflow/errors`);
+    assert.deepEqual(errors,[]);console.log(`PASS ${width}px: catalog, paid burger, standalone fries, drink, cancel/edit, tastings closed, no overflow/errors`);
     await page.close();
   }
 } finally {await browser.close();server.close();}
