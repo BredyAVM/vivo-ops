@@ -10,6 +10,7 @@ import OrdersWorkspaceInventoryLinks from "@/components/orders/OrdersWorkspaceIn
 import AutomaticPrefriedNotice from "@/components/orders/AutomaticPrefriedNotice";
 import { useKitchenDispatch } from "@/lib/orders/use-kitchen-dispatch";
 import { useCoalescedRefresh } from "@/lib/refresh/use-coalesced-refresh";
+import { createOrderReadQueue } from "@/lib/refresh/order-read-queue";
 import { canResolveOperationalOrderExcess } from "@/lib/orders/order-excess-policy";
 import { RATE_REVIEW_MARKER, withRateReviewRequest } from "@/lib/payments/rate-review";
 import PaymentRateReview from "@/components/orders/PaymentRateReview";
@@ -108,6 +109,7 @@ import {
   confirmMasterOpsPaymentReportAction,
   decideCounterPickupChangeAction,
   loadMasterOpsOrderDetailAction,
+  loadMasterOpsOrderInventoryAction,
   selectMasterOpsOrderInventoryRouteAction,
   settleMasterOpsClientFundPayoutAction,
   storeMasterOpsOrderExcessAction,
@@ -146,7 +148,6 @@ export type MasterOpsOrder = MasterOrderDetailOrder & {
   financialActivity?: OrderFinancialActivity[];
   integrityStatus?: MasterOpsOrderDetailPayload["integrityStatus"];
   changes?: MasterOpsOrderChangeEvent[];
-  inventory?: MasterOpsOrderInventoryPreview;
   pendingBs: number | null;
   paymentCollectionMode: string | null;
   paymentStateOperationDate: string | null;
@@ -840,15 +841,33 @@ function formatMasterInventoryQuantity(value: number | null, unitName: string) {
 }
 
 function MasterOpsOrderInventoryPanel({
-  inventory,
-  onRefresh,
+  orderId,
+  revision,
+  readInventory,
+  onRouteChanged,
 }: {
-  inventory: MasterOpsOrderInventoryPreview | undefined;
-  onRefresh: () => void;
+  orderId: number;
+  revision: string;
+  readInventory: (orderId: number, revision: string) => Promise<MasterOpsOrderInventoryPreview>;
+  onRouteChanged: () => void;
 }) {
+  const [requestVersion, setRequestVersion] = useState(0);
+  const [reading, setReading] = useState<{ key: string; inventory: MasterOpsOrderInventoryPreview | null } | null>(null);
   const [isRoutePending, startRouteTransition] = useTransition();
   const [pendingRouteKey, setPendingRouteKey] = useState<string | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const readKey = `${revision}:${requestVersion}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    readInventory(orderId, readKey).then(
+      (inventory) => { if (!cancelled) setReading({ key: readKey, inventory }); },
+      () => { if (!cancelled) setReading({ key: readKey, inventory: null }); },
+    );
+    return () => { cancelled = true; };
+  }, [orderId, readKey, readInventory]);
+
+  const onRefresh = () => setRequestVersion((version) => version + 1);
 
   function selectRoute(orderItemId: number, routeKey: string) {
     const actionKey = `${orderItemId}:${routeKey}`;
@@ -865,10 +884,15 @@ function MasterOpsOrderInventoryPanel({
         return;
       }
       setPendingRouteKey(null);
-      onRefresh();
+      onRouteChanged();
     });
   }
 
+  if (reading?.key !== readKey) {
+    return <p role="status" className="mt-4 text-sm text-[#B7B7C2]">Consultando disponibilidad de inventario…</p>;
+  }
+
+  const inventory = reading.inventory;
   if (!inventory || inventory.status === "unavailable") {
     return (
       <div className="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/5 p-4">
@@ -879,6 +903,9 @@ function MasterOpsOrderInventoryPanel({
         <div className="mt-3 rounded-lg border border-[#242433] bg-[#0B0B0D] px-3 py-2 text-xs text-[#B7B7C2]">
           Esto no bloquea la aprobación, preparación ni entrega de la orden.
         </div>
+        <button type="button" onClick={onRefresh} className="mt-3 rounded-lg border border-amber-500/35 px-3 py-1.5 text-xs font-semibold text-amber-100">
+          Volver a consultar
+        </button>
       </div>
     );
   }
@@ -960,6 +987,7 @@ function MasterOpsOrderInventoryPanel({
         ) : null}
       </div>
 
+      {inventory.message ? <p role="status" className="text-xs text-amber-200">{inventory.message}</p> : null}
       {inventory.routeOptions.length > 0 ? (
         <div className="rounded-xl border border-[#343442] bg-[#121218] p-3">
           <div className="text-sm font-semibold text-[#F5F5F7]">Fuente física a utilizar</div>
@@ -1267,6 +1295,8 @@ function OrderDetailPanel({
   kitchenDispatchLabel,
   onTabChange,
   onRetryDetail,
+  inventoryRevision,
+  readInventory,
   onClose,
   onEditOrder,
   onRepeatOrder,
@@ -1287,6 +1317,8 @@ function OrderDetailPanel({
   kitchenDispatchLabel: string;
   onTabChange: (tab: DetailTab) => void;
   onRetryDetail: () => void;
+  inventoryRevision: string;
+  readInventory: (orderId: number, revision: string) => Promise<MasterOpsOrderInventoryPreview>;
   onClose: () => void;
   onEditOrder: (order: MasterOpsOrder, intent?: "general" | "commercial" | "event") => void;
   onRepeatOrder: (order: MasterOpsOrder) => void;
@@ -2195,8 +2227,10 @@ function OrderDetailPanel({
             <div className="min-w-0">
               {activeTab === "inventario" ? (
                 <MasterOpsOrderInventoryPanel
-                  inventory={order.inventory}
-                  onRefresh={onRetryDetail}
+                  orderId={order.id}
+                  revision={inventoryRevision}
+                  readInventory={readInventory}
+                  onRouteChanged={onRetryDetail}
                 />
               ) : activeTab === "cambios" ? (
                 <MasterOpsOrderChangesPanel changes={order.changes} />
@@ -3917,6 +3951,8 @@ export default function OrdersWorkspaceClient({
   const [detailLoadingOrderId, setDetailLoadingOrderId] = useState<number | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailRequestVersion, setDetailRequestVersion] = useState(0);
+  const [readOrderDetail] = useState(() => createOrderReadQueue(loadMasterOpsOrderDetailAction));
+  const [readInventory] = useState(() => createOrderReadQueue(loadMasterOpsOrderInventoryAction));
   const detailRequestTokenRef = useRef(0);
   const appliedOpenOrderRouteRef = useRef<string | null>(null);
   const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
@@ -4024,7 +4060,7 @@ export default function OrdersWorkspaceClient({
     setDetailLoadingOrderId(selectedOrderId);
     setDetailError(null);
 
-    loadMasterOpsOrderDetailAction({ orderId: selectedOrderId })
+    readOrderDetail(selectedOrderId, `${snapshotAt}:${detailRequestVersion}`)
       .then((result) => {
         if (cancelled || detailRequestTokenRef.current !== requestToken) return;
         if (!result.ok) {
@@ -4051,7 +4087,7 @@ export default function OrdersWorkspaceClient({
     return () => {
       cancelled = true;
     };
-  }, [detailRequestVersion, orderDetails, selectedOrderId, snapshotAt]);
+  }, [detailRequestVersion, orderDetails, readOrderDetail, selectedOrderId, snapshotAt]);
 
   const refreshSelectedOrderDetail = useCallback(() => {
     if (!selectedOrderId) return;
@@ -5301,6 +5337,8 @@ export default function OrdersWorkspaceClient({
           kitchenDispatchLabel={kitchenDispatch.label(selectedOrder.id)}
           onTabChange={setSelectedDetailTab}
           onRetryDetail={refreshSelectedOrderDetail}
+          inventoryRevision={`${snapshotAt}:${detailRequestVersion}`}
+          readInventory={readInventory}
           onClose={closeOrderDetail}
           onEditOrder={(order, intent = "general") => {
             if (roles.includes("admin") && intent === "event" && order.lines.some(line => line.isEvent)) {

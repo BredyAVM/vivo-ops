@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { isCrmOnlyCatalogProduct } from "@/lib/crm/play-order";
 import { inventoryUnitLabel } from "@/app/app/inventory/display";
 import { requireMasterOrAdminContext } from "@/lib/auth";
+import { observeServerOperation } from "@/lib/observability/server-operation";
 import { paymentActionFailure } from "@/lib/payments/action-result";
 import { loadMasterCrmOrderContext } from "@/lib/crm/advisor-order-context";
 import { allocateCoupon } from "@/lib/crm/coupon";
@@ -85,7 +86,6 @@ export type MasterOpsOrderDetailPayload = {
   changes: MasterOpsOrderChangeEvent[];
   adminAdjustments: MasterOrderAdminAdjustment[];
   pickupChangeRequests: CounterPickupChangeRequest[];
-  inventory: MasterOpsOrderInventoryPreview;
 };
 
 export type MasterOpsOrderChangeEvent = {
@@ -409,8 +409,6 @@ export async function loadMasterOpsOrderDetailAction(input: {
       crmRedemptionsResult,
       pickupChangeRequestsResult,
       financialActivityResult,
-      inventoryPreviewResult,
-      inventoryRouteOptionsResult,
     ] = await Promise.all([
       supabase.from("orders").select("id, status").eq("id", orderId).maybeSingle(),
       loadOrderItems(),
@@ -453,12 +451,6 @@ export async function loadMasterOpsOrderDetailAction(input: {
         p_order_id: orderId,
       }),
       supabase.rpc("read_order_financial_activity", {
-        p_order_id: orderId,
-      }),
-      supabase.rpc("inventory_preview_order_commitment_v1", {
-        p_order_id: orderId,
-      }),
-      supabase.rpc("inventory_order_route_options_v1", {
         p_order_id: orderId,
       }),
     ]);
@@ -713,16 +705,6 @@ export async function loadMasterOpsOrderDetailAction(input: {
         },
       };
     });
-    const inventoryPreview = mapMasterOpsOrderInventoryPreview(
-      inventoryPreviewResult.data,
-      inventoryPreviewResult.error?.message ?? null
-    );
-    if (!inventoryRouteOptionsResult.error) {
-      inventoryPreview.routeOptions = mapMasterOpsOrderInventoryRouteOptions(
-        inventoryRouteOptionsResult.data
-      );
-    }
-
     return {
       ok: true,
       detail: {
@@ -734,7 +716,6 @@ export async function loadMasterOpsOrderDetailAction(input: {
         changes,
         adminAdjustments,
         pickupChangeRequests,
-        inventory: inventoryPreview,
       },
     };
   } catch (error) {
@@ -743,6 +724,35 @@ export async function loadMasterOpsOrderDetailAction(input: {
       message: error instanceof Error ? error.message : "No se pudo cargar el detalle de la orden.",
     };
   }
+}
+
+export async function loadMasterOpsOrderInventoryAction(input: {
+  orderId: number;
+}): Promise<MasterOpsOrderInventoryPreview> {
+  const { supabase } = await requireMasterOrAdminContext();
+  const orderId = Number(input.orderId);
+  if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new Error("Orden invalida.");
+
+  const signal = AbortSignal.timeout(15_000);
+  const preview = await observeServerOperation(
+    { surface: "master", operation: "read_order_inventory" },
+    () => supabase.rpc("inventory_preview_order_commitment_v1", { p_order_id: orderId }).abortSignal(signal),
+    { slowAfterMs: 1000 },
+  );
+  const inventory = mapMasterOpsOrderInventoryPreview(
+    preview.data,
+    preview.error ? "No se pudo consultar el inventario de esta orden. Intenta actualizar." : null,
+  );
+  if (inventory.status === "unavailable") return inventory;
+
+  const routes = await observeServerOperation(
+    { surface: "master", operation: "read_order_inventory_routes" },
+    () => supabase.rpc("inventory_order_route_options_v1", { p_order_id: orderId }).abortSignal(signal),
+    { slowAfterMs: 1000 },
+  );
+  if (!routes.error) inventory.routeOptions = mapMasterOpsOrderInventoryRouteOptions(routes.data);
+  else inventory.message = "No se pudieron consultar las rutas alternativas. Intenta actualizar.";
+  return inventory;
 }
 
 export async function selectMasterOpsOrderInventoryRouteAction(input: {

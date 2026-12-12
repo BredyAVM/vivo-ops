@@ -53,7 +53,8 @@ test('Admin navigation stays native and Master keeps its original operational de
 
 test('details and heavy editor are loaded only when needed, not for every listed order', () => {
   const ui = read('src/components/orders/OrdersWorkspaceClient.tsx');
-  assert.match(ui, /if \(!selectedOrderId\)[\s\S]*loadMasterOpsOrderDetailAction\(\{ orderId: selectedOrderId \}\)/);
+  assert.match(ui, /createOrderReadQueue\(loadMasterOpsOrderDetailAction\)/);
+  assert.match(ui, /if \(!selectedOrderId\)[\s\S]*readOrderDetail\(selectedOrderId,/);
   assert.match(ui, /cached\?\.snapshotAt === snapshotAt/);
   assert.match(ui, /const MasterOpsOrderEditor = dynamic/);
   assert.match(ui, /\{createOrderOpen \? <MasterOpsOrderEditor/);
