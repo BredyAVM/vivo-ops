@@ -24,6 +24,7 @@ import { formatOrderDisplayLabel } from '@/lib/orders/order-labels';
 import { normalizeOrderDetailForSave, type DetailComponent } from '@/lib/orders/order-detail-persistence';
 import { storedApprovedPriceLine } from '@/lib/orders/approved-price-preservation';
 import { advisorApprovedPriceEvidence } from '@/lib/orders/advisor-approved-price';
+import { scheduleTime12 } from '@/lib/orders/advisor-logistics';
 import { preservedAgreedPriceSnapshot } from '@/lib/orders/operational-edit-pricing';
 import { sendPushToRoleDevices } from '@/lib/push';
 
@@ -290,7 +291,7 @@ function buildAdvisorHeaderChangeDetails(input: {
   appendOrderChangeDetail(details, { section: 'cliente', field: 'client_id', label: 'Cliente', before: previousClientId, after: nextClientId, format: clientLabel });
   appendOrderChangeDetail(details, { section: 'entrega', field: 'fulfillment', label: 'Tipo de entrega', before: order.fulfillment, after: payload.fulfillment, format: readableFulfillment });
   appendOrderChangeDetail(details, { section: 'entrega', field: 'schedule.date', label: 'Fecha de entrega', before: previousSchedule.date, after: nextSchedule.date, format: readableDate });
-  appendOrderChangeDetail(details, { section: 'entrega', field: 'schedule.time_12', label: 'Hora de entrega', before: previousSchedule.time_12, after: nextSchedule.time_12 });
+  appendOrderChangeDetail(details, { section: 'entrega', field: 'schedule.time_12', label: 'Hora de entrega', before: scheduleTime12(String(previousSchedule.time_24 ?? '')) ?? previousSchedule.time_12, after: nextSchedule.time_12 });
   appendOrderChangeDetail(details, { section: 'entrega', field: 'schedule.asap', label: 'Entrega lo antes posible', before: Boolean(previousSchedule.asap), after: Boolean(nextSchedule.asap), format: readableBoolean });
   appendOrderChangeDetail(details, { section: 'entrega', field: 'receiver_name', label: 'Persona que recibe', before: order.receiver_name, after: payload.receiver_name });
   appendOrderChangeDetail(details, { section: 'entrega', field: 'receiver_phone', label: 'Telefono de quien recibe', before: order.receiver_phone, after: payload.receiver_phone });
@@ -1203,6 +1204,7 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
 
 export async function replaceAdvisorOrderItemsAction(input: {
   orderId: number;
+  logisticsOnly?: boolean;
   expectedLastModifiedAt?: string | null;
   payload: AdvisorOrderHeaderInput['payload'];
   items: ReplaceAdvisorOrderItemInput[];
@@ -1215,7 +1217,7 @@ export async function replaceAdvisorOrderItemsAction(input: {
     throw new Error('Orden invalida.');
   }
 
-  if (!Array.isArray(input.items) || input.items.length === 0) {
+  if (!Array.isArray(input.items) || (input.logisticsOnly ? input.items.length !== 0 : input.items.length === 0)) {
     throw new Error('Debes agregar al menos un item.');
   }
 
@@ -1241,6 +1243,31 @@ export async function replaceAdvisorOrderItemsAction(input: {
   }
   if (payload.attributed_advisor_id !== ctx.user.id) {
     throw new Error('No puedes modificar esta orden.');
+  }
+
+  if (input.logisticsOnly) {
+    const current = sanitizePlainObject(order.extra_fields);
+    const extra = sanitizePlainObject(payload.extra_fields);
+    const review = nestedRecord(current, 'review');
+    const changes = buildAdvisorHeaderChangeDetails({ order, payload, clientNameById: new Map() })
+      .filter(detail => ['entrega', 'direccion', 'nota'].includes(detail.section));
+    const { data, error } = await ctx.supabase.rpc('advisor_edit_logistics_v1', {
+      p_order_id: orderId,
+      p_expected_last_modified_at: input.expectedLastModifiedAt ?? null,
+      p_patch: {
+        client_id: payload.client_id, fulfillment: payload.fulfillment,
+        schedule: extra.schedule, delivery_address: payload.delivery_address,
+        gps_url: nestedRecord(extra, 'delivery').gps_url ?? null,
+        receiver_name: payload.receiver_name, receiver_phone: payload.receiver_phone, notes: payload.notes,
+        changes: mergePendingOrderChangeDetails(review.advisor_pending_change_details, changes),
+      },
+    });
+    if (error) throw new Error(error.message);
+    const saved = sanitizePlainObject(data);
+    if (saved.ok !== true || typeof saved.last_modified_at !== 'string') {
+      throw new Error('No se pudo verificar el cambio de entrega. Vuelve a abrir la orden.');
+    }
+    return { ok: true as const, lastModifiedAt: saved.last_modified_at };
   }
 
   await verifyMuerdemeOrderItems(ctx.supabase, input.items,orderId);
@@ -1382,6 +1409,9 @@ export async function replaceAdvisorOrderItemsAction(input: {
   );
 
   if (replaceItemsError) {
+    if (replaceItemsError.message.startsWith('Solo Administración puede cambiar una línea con precio especial')) {
+      throw new Error('Esta orden tiene un precio especial. Para cambiar solo la entrega, vuelve a abrirla y conserva los productos y cantidades. Para modificar el precio o la composición, solicita ayuda a Administración.');
+    }
     throw new Error(replaceItemsError.message);
   }
   revalidateRewardWallet();

@@ -24,6 +24,7 @@ import { normalizeRemoteSearchValue, normalizeSearchValue, splitSearchTokens } f
 import { createSupabaseBrowser } from '@/lib/supabase/browser';
 import { calculateOrderLineSnapshot, calculateOrderTotalsSnapshot } from '@/lib/pricing/order-snapshots';
 import { storedApprovedPriceLine, type ApprovedPriceLine } from '@/lib/orders/approved-price-preservation';
+import { isAdvisorLogisticsEdit, scheduleTime12 } from '@/lib/orders/advisor-logistics';
 import { preservedAgreedPriceSnapshot } from '@/lib/orders/operational-edit-pricing';
 import { isCrmOnlyCatalogProduct, isInternalOrderDetailLine } from '@/lib/crm/play-order';
 import { persistableOrderDetailLines } from '@/lib/orders/order-detail-persistence';
@@ -219,6 +220,7 @@ type ExistingOrderRow = {
     schedule?: {
       date?: string | null;
       time_12?: string | null;
+      time_24?: string | null;
       asap?: boolean | null;
     } | null;
     delivery?: {
@@ -1589,6 +1591,7 @@ export default function AdvisorOrderComposer({
   const orderCreationTimeRef = useRef<Date | null>(null);
   const createdOrderIdRef = useRef<number | null>(null);
   const originalItemPricesRef = useRef(new Map<number, ApprovedPriceLine>());
+  const originalDraftRef = useRef<string | null>(null);
   const savingDraftRef = useRef(false);
   const crmLookupRequestRef = useRef(0);
   const [itemJustAdded, setItemJustAdded] = useState(false);
@@ -2324,7 +2327,7 @@ export default function AdvisorOrderComposer({
           const documents = order.extra_fields?.documents;
           const orderMoney = getOrderMoneySnapshot(order);
           const blankTime = { hour12: '', minute: '', ampm: rounded.ampm } as const;
-          const parsedTime = parseStoredTime12(schedule?.time_12, schedule?.asap ? rounded : blankTime);
+          const parsedTime = parseStoredTime12(scheduleTime12(schedule?.time_24) ?? schedule?.time_12, schedule?.asap ? rounded : blankTime);
 
           setSelectedClient(orderClient ? (orderClient as ClientRow) : null);
           if (orderClient) rememberClient(orderClient as ClientRow);
@@ -2332,6 +2335,7 @@ export default function AdvisorOrderComposer({
           setClientResults([]);
           setIsNewClientMode(false);
           setDraftItems(orderItems);
+          originalDraftRef.current = isEditingOrder ? JSON.stringify(orderItems) : null;
           if (isEditingOrder) setCrmContext(existingOrderCrmContext);
           setFulfillment(order.fulfillment || 'pickup');
           setDeliveryDate(isEditingOrder ? schedule?.date || (schedule?.asap ? getTodayInputValue() : '') : '');
@@ -4221,19 +4225,23 @@ export default function AdvisorOrderComposer({
         return;
       }
 
+      const logisticsOnly = isEditingOrder && isAdvisorLogisticsEdit(
+        originalEditSnapshot, buildCurrentEditSnapshot(selectedClient?.id ?? null),
+        originalDraftRef.current, draftItems, advisorRecalculationMode,
+      );
       if (crmContext && crmPurchaseEligible) {
-        if (crmContext.benefitSelectionMode === 'single' && crmFulfillments.length > 1) {
+        if (!logisticsOnly && crmContext.benefitSelectionMode === 'single' && crmFulfillments.length > 1) {
           setError('Esta jugada permite aplicar un solo beneficio por pedido.');
           return;
         }
       }
 
-      if (draftItems.some(item => hasMenuOrderDetails(item.editable_detail_lines))) await validateAdvisorMuerdemeItemsAction(draftItems.map(item => ({
+      if (!logisticsOnly && draftItems.some(item => hasMenuOrderDetails(item.editable_detail_lines))) await validateAdvisorMuerdemeItemsAction(draftItems.map(item => ({
         productId: item.product_id, qty: item.qty, sourcePriceCurrency: item.source_price_currency,
         sourcePriceAmount: item.source_price_amount, editableDetailLines: persistableOrderDetailLines(item.editable_detail_lines),
         crmPlayMemberId: item.crm_benefit?.playMemberId ?? null, rewardGrantId: item.reward?.grantId ?? null,
       })),isEditingOrder?Number(existingOrderId):null);
-      const validatedDetails = isEditingOrder
+      const validatedDetails = isEditingOrder && !logisticsOnly
         ? await validateAdvisorOrderDetailsAction(draftItems.map(item => ({
             productId: item.product_id,
             qty: item.qty,
@@ -4241,7 +4249,7 @@ export default function AdvisorOrderComposer({
           })))
         : [];
       const clientId = await ensureClientId();
-      if (crmContext && crmPurchaseEligible && crmFulfillments.length > 0) {
+      if (!logisticsOnly && crmContext && crmPurchaseEligible && crmFulfillments.length > 0) {
         const preparation = await prepareAdvisorCrmPlayBenefitsAction({
           playMemberId: crmContext.playMemberId,
           playBenefitIds: crmFulfillments.map((fulfillment) => fulfillment.playBenefitId),
@@ -4267,11 +4275,11 @@ export default function AdvisorOrderComposer({
       const { error: clientProfileError } = await supabase
         .from('clients')
         .update({
-          ...clientDocumentProfilePatch({
+          ...(!logisticsOnly && clientDocumentProfilePatch({
             preserveClientCommercialProfile: Boolean(selectedClient),
             hasInvoice, invoiceCompanyName, invoiceTaxId, invoiceAddress, invoicePhone,
             hasDeliveryNote, deliveryNoteName, deliveryNoteDocumentId, deliveryNoteAddress, deliveryNotePhone,
-          }),
+          })),
           recent_addresses: recentAddresses,
         })
         .eq('id', clientId);
@@ -4299,7 +4307,7 @@ export default function AdvisorOrderComposer({
       };
 
       let targetOrderId = Number(existingOrderId || 0);
-      const orderItemsInput = draftItems.map((item, idx) => {
+      const orderItemsInput = logisticsOnly ? [] : draftItems.map((item, idx) => {
         const snapshot = draftItemSnapshots[idx];
         const effectivePricing = effectiveDraftPricing[idx];
 
@@ -4337,6 +4345,7 @@ export default function AdvisorOrderComposer({
       if (isEditingOrder) {
         const updateResult = await replaceAdvisorOrderItemsAction({
           orderId: targetOrderId,
+          logisticsOnly,
           expectedLastModifiedAt: existingOrderLastModifiedAt,
           payload,
           items: orderItemsInput,

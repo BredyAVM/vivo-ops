@@ -31,11 +31,12 @@ function fixture(previousFunding={},rpcError=null,actor=advisor,orderPatch={}) {
  const order={id:11,client_id:1,attributed_advisor_id:advisor,status:'queued',last_modified_at:'2026-10-16T12:00:00Z',extra_fields:{pricing:{fx_rate:850}},total_usd:1.5,fulfillment:'pickup',...orderPatch};
  const data={orders:order,order_items:[original],products:[{id:25,name:'Aderezo'}],product_components:[],clients:[{id:1,full_name:'Client'}]};
  const db={from(table){const q={select(columns){selections.push({table,columns});return q;},eq(){return q;},in(){return q;},order(){return q;},maybeSingle:async()=>({data:data[table],error:null}),then(resolve){return Promise.resolve({data:data[table],error:null}).then(resolve);}};return q;},
-  async rpc(name,args){calls.push({name,args});return {data:{last_modified_at:'2026-10-16T13:00:00Z'},error:rpcError};}};
+  async rpc(name,args){calls.push({name,args});return {data:{ok:true,last_modified_at:'2026-10-16T13:00:00Z'},error:rpcError};}};
  const actions=compile('../../src/app/app/advisor/new/actions.ts',{
   'next/cache':{revalidatePath:path=>invalidations.push(path)},
   'next/server':{after:()=>{}},'node:crypto':{randomUUID:()=> 'fixture-request'},
   '@/lib/orders/advisor-created-push':{},
+  '@/lib/orders/advisor-logistics':compile('../../src/lib/orders/advisor-logistics.ts'),
   '@/lib/brands/order-menu-save':{verifyMuerdemeOrderItems:async()=>{}},
   '@/lib/brands/order-menu':{hasMenuOrderDetails:()=>false},
   '@/lib/rewards/revalidate-wallet':{revalidateRewardWallet:()=>invalidations.push('wallet')},
@@ -53,6 +54,28 @@ function fixture(previousFunding={},rpcError=null,actor=advisor,orderPatch={}) {
    rewardGrantId:1,rewardPurpose:'customer_gift',rewardAmountUsd:1.5}]};
  return {actions,input,calls,selections,invalidations};
 }
+
+test('advisor logistics only sends delivery fields and audit details, never prices or item rows',async()=>{
+ const f=fixture({admin_price_override_usd:117},null,advisor,{fulfillment:'delivery',extra_fields:{schedule:{time_24:'07:30'}}});
+ const payload={...f.input.payload,fulfillment:'delivery',delivery_address:'Colegio puerta 1',receiver_name:null,receiver_phone:null,notes:null,
+   extra_fields:{schedule:{date:'2026-12-15',time_12:'8:05 AM',time_24:'08:05',asap:false},delivery:{gps_url:'gps'},pricing:{fx_rate:1}}};
+ const edit={...f.input,logisticsOnly:true,payload};
+ assert.equal((await f.actions.replaceAdvisorOrderItemsAction(edit)).ok,false);
+ assert.equal(f.calls.length,0);
+ const result=await f.actions.replaceAdvisorOrderItemsAction({...edit,items:[]});
+ assert.equal(result.ok,true,result.message);
+ assert.equal(f.calls.length,1);
+ assert.equal(f.calls[0].name,'advisor_edit_logistics_v1');
+ const {p_patch:patch,p_expected_last_modified_at:version}=f.calls[0].args;
+ assert.equal(version,f.input.expectedLastModifiedAt);
+ assert.equal(patch.gps_url,'gps');
+ assert.equal(patch.schedule.time_24,'08:05');
+ assert.ok(patch.changes.some(c=>c.field==='schedule.time_12'));
+ assert.ok(patch.changes.some(c=>c.field==='delivery.gps_url'));
+ assert.ok(!patch.changes.some(c=>c.section==='precio'));
+ assert.ok(!('total_usd' in patch || 'pricing' in patch || 'p_items' in f.calls[0].args));
+ assert.ok(!f.selections.some(s=>s.table==='order_items'));
+});
 
 test('actual advisor edit action keeps selected credit/net price instead of restoring the original charge',async()=>{
  const f=fixture();const result=await f.actions.replaceAdvisorOrderItemsAction(f.input);

@@ -24,7 +24,7 @@ const rehydrate = declaration('orderItems','existingOrderItems.map');
 const effective = declaration('effectiveDraftPricing','draftItems.map');
 const drift = declaration('catalogPriceDriftItems','draftItems.filter');
 function runtime(values={}) {
-  const context=vm.createContext({console,couponQuotes:[],...values});
+  const context=vm.createContext({console,couponQuotes:[],hasMenuOrderDetails:()=>false,...values});
   const js=ts.transpileModule(prices+'\n'+details+'\n'+helper+'\n'+functions,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInContext(js,context); return context;
 }
