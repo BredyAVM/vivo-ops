@@ -801,7 +801,7 @@ export function OrderDetail({
               </span>
               {order.hasInvoice ? (
                 <span className="rounded-full border border-sky-300/40 bg-sky-300/10 px-2.5 py-0.5 text-xs font-semibold text-sky-100">
-                  Factura solicitada
+                  Cliente requiere factura
                 </span>
               ) : null}
             </div>
@@ -1180,9 +1180,9 @@ function CounterInvoiceCard({ order }: { order: CounterOrder }) {
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="font-semibold text-sky-100">Factura solicitada</h3>
+          <h3 className="font-semibold text-sky-100">Datos para facturar</h3>
           <p className="mt-0.5 text-xs text-sky-100/70">
-            Prepara la factura de esta orden con los datos fiscales guardados.
+            Usa estos datos para emitir la factura en el sistema de facturación.
           </p>
         </div>
         {order.invoiceTaxPct > 0 ? (

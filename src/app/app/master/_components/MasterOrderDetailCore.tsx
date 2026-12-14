@@ -700,7 +700,7 @@ export function MasterOrderDetailBody({
             <div className="mt-3 grid gap-3">
               {order.hasInvoice ? (
                 <MasterOrderDetailMetric
-                  label="Factura"
+                  label="Datos para facturar"
                   value={
                     [
                       order.invoiceSnapshot?.companyName,

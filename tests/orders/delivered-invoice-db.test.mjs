@@ -31,6 +31,8 @@ await db.exec(`
   update orders set extra_fields='{"documents":{"has_invoice":true,"invoice_snapshot":{"company_name":"Otra","tax_id":"J456"}}}' where id=4;
 `);
 await db.exec(await readFile(new URL(file,dir),'utf8'));
+const wording = (await readdir(dir)).find(n => n.endsWith('_delivered_order_iva_wording.sql'));
+await db.exec(await readFile(new URL(wording,dir),'utf8'));
 const run = async (id, req=null) => (await db.query('select public.delivered_order_invoice_v1($1,$2) as r',[id,req && JSON.stringify(req)])).rows[0].r;
 const company = { company:'Otra', rif:'J456', address:'Calle 1', phone:'1234' };
 
@@ -45,7 +47,7 @@ test('guards settled orders, active orders, existing invoices, stale versions an
   await db.exec("reset role; set role authenticated; set test.actor='master'");
   await assert.rejects(run(2),/saldo pendiente/);
   await assert.rejects(run(3),/entregada/);
-  await assert.rejects(run(4),/ya tiene factura/);
+  await assert.rejects(run(4),/ya está marcada para facturación/);
   const {version} = await run(5);
   await assert.rejects(run(5,{...company,version,rif:''}),/Completa/);
   await assert.rejects(run(5,{...company,version,totalUsd:0}),/Completa/);
@@ -63,7 +65,7 @@ test('master adds IVA once over discounted base, keeping pending payment separat
   assert.equal(p.reportsUsd,98.28);
   const req={...company,version:p.version};
   assert.equal((await run(1,req)).saved,true);
-  await assert.rejects(run(1,req),/ya tiene factura/);
+  await assert.rejects(run(1,req),/ya está marcada para facturación/);
   await db.exec("reset role");
   const o=(await db.query('select status,extra_fields from orders where id=1')).rows[0];
   assert.equal(o.status,'delivered');
@@ -71,8 +73,13 @@ test('master adds IVA once over discounted base, keeping pending payment separat
   assert.equal(o.extra_fields.documents.invoice_snapshot.tax_id,company.rif);
   assert.equal(o.extra_fields.pricing.discount_pct,10);
   assert.equal(o.extra_fields.pricing.fx_rate,939.32);
-  assert.equal((await db.query('select * from order_timeline_events where order_id=1')).rows.length,1);
-  assert.equal((await db.query('select * from order_admin_adjustments where order_id=1')).rows.length,1);
+  const events = (await db.query('select title,payload from order_timeline_events where order_id=1')).rows;
+  assert.equal(events.length,1);
+  assert.equal(events[0].title,'IVA agregado');
+  assert.match(events[0].payload.change_summary[0], /IVA agregado.*petición del cliente/);
+  const adjustments = (await db.query('select reason from order_admin_adjustments where order_id=1')).rows;
+  assert.equal(adjustments.length,1);
+  assert.match(adjustments[0].reason,/IVA agregado.*petición del cliente/);
 });
 test('admin can enter a new company and only the remaining balance increases by the tax',async()=>{
   await db.exec("reset role; set role authenticated; set test.actor='admin'");

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { formatOrderDisplayNumber } from '@/lib/orders/order-labels';
-import { previewDeliveredInvoice, requestDeliveredInvoice, type InvoiceCompany, type InvoicePreview } from '@/lib/admin-finance/delivered-invoice-actions';
+import { previewDeliveredInvoice, addDeliveredOrderIva, type InvoiceCompany, type InvoicePreview } from '@/lib/admin-finance/delivered-invoice-actions';
 
 const blank = { company: '', rif: '', address: '', phone: '' };
 const usd = (n: number) => 'USD ' + n.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -33,7 +33,7 @@ export default function DeliveredInvoice({ orderId, onSaved }: { orderId: number
       if (result.preview.companies.length === 1) {
         setChoice('0'); setProfile(result.preview.companies[0]);
       }
-    } catch { setError('No se pudo consultar la factura. Cierra y vuelve a intentar.'); }
+    } catch { setError('No se pudo calcular el IVA. Cierra y vuelve a intentar.'); }
     finally { lock.current = false; setBusy(false); }
   }
 
@@ -42,22 +42,23 @@ export default function DeliveredInvoice({ orderId, onSaved }: { orderId: number
     if (fields.some(([key]) => !profile[key]?.trim())) { setError('Completa los cuatro datos fiscales.'); return; }
     lock.current = true; setBusy(true); setError('');
     try {
-      const result = await requestDeliveredInvoice(orderId, data.version, profile);
+      const result = await addDeliveredOrderIva(orderId, data.version, profile);
       if (!result.ok) { setError(result.error); return; }
       setSaved(true); dialog.current?.close(); onSaved();
-    } catch { setError('No se pudo verificar la solicitud. Actualiza la orden antes de volver a intentar.'); }
+    } catch { setError('No se pudo verificar si se agregó el IVA. Actualiza la orden antes de volver a intentar.'); }
     finally { lock.current = false; setBusy(false); }
   }
 
   return <>
-    {saved ? <span role="status" className="text-xs text-emerald-300">Factura solicitada</span> :
-      <button type="button" disabled={busy} onClick={open} className="rounded-xl border border-[#FFFF00]/50 px-3 py-2 text-xs font-semibold text-[#FFFF00]">Solicitar factura</button>}
+    {saved ? <span role="status" className="text-xs text-emerald-300">IVA agregado · Total actualizado</span> :
+      <button type="button" disabled={busy} onClick={open} className="rounded-xl border border-[#FFFF00]/50 px-3 py-2 text-xs font-semibold text-[#FFFF00]">Agregar IVA</button>}
     <dialog ref={dialog} aria-labelledby="invoice-title" onCancel={e => { if (lock.current) e.preventDefault(); }}
       className="m-auto max-h-[90dvh] w-[min(94vw,480px)] overflow-y-auto rounded-2xl border border-[#383843] bg-[#121218] p-4 text-xs text-[#D9D9E1] backdrop:bg-black/75">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="invoice-title" className="text-sm font-semibold">Solicitar factura · Orden {formatOrderDisplayNumber(orderId)}</h2>
+        <h2 id="invoice-title" className="text-sm font-semibold">Agregar IVA · Orden {formatOrderDisplayNumber(orderId)}</h2>
         <button type="button" disabled={busy} onClick={() => dialog.current?.close()} className="rounded-lg border border-[#414153] px-3 py-2">Cerrar</button>
       </div>
+      <p className="mt-2 text-[#B7B7C2]">Se actualizará el total del pedido. La factura se emite en el sistema de facturación.</p>
       {busy && !data && <p role="status" className="mt-3">Consultando datos fiscales…</p>}
       {data && <fieldset disabled={busy} className="mt-3 grid min-w-0 grid-cols-2 gap-2.5">
         {data.companies.length > 0 && <label className="col-span-2">Empresa del cliente
@@ -83,7 +84,7 @@ export default function DeliveredInvoice({ orderId, onSaved }: { orderId: number
       </fieldset>}
       {error && <p role="alert" className="mt-2 text-red-200">{error}</p>}
       {data && <button type="button" disabled={busy} onClick={save} className="mt-3 min-h-10 w-full rounded-lg bg-[#FFFF00] px-2 py-2 font-bold text-black disabled:opacity-60">
-        {busy ? 'Guardando…' : 'Confirmar factura · ' + usd(data.totalUsd)}
+        {busy ? 'Guardando…' : 'Confirmar total con IVA · ' + usd(data.totalUsd)}
       </button>}
     </dialog>
   </>;

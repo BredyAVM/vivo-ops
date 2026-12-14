@@ -5,6 +5,19 @@ import { buildWhatsAppOrderSummaryText, sanitizeWhatsAppCustomerNote, formatWhat
   formatWhatsAppBs, formatWhatsAppExchangeRate, formatWhatsAppCalculationDate, formatWhatsAppCalculationTime, getWhatsAppLineUnits,
   cleanWhatsAppUnitsFromName } from "../../src/lib/orders/whatsapp-summary.ts";
 
+test('WhatsApp shows the new total with IVA and labels the customer data without claiming invoice issuance', () => {
+  const message = buildWhatsAppOrderSummaryText({
+    title: 'Resumen de Pedido', clientName: 'Cliente', deliveryText: '', fulfillment: 'pickup', lines: [],
+    price: { subtotalUsd: 94.5, subtotalBs: 88765.74, invoiceTaxPct: 16, invoiceTaxAmountUsd: 15.12,
+      invoiceTaxAmountBs: 14202.52, totalUsd: 109.62, totalBs: 102968.26 },
+    invoice: { enabled: true, companyName: 'Ejemplo', taxId: 'J123', address: 'Calle 1', phone: '1234' },
+  });
+  assert.match(message, /IVA \(16%\).*15[.,]12/);
+  assert.match(message, /TOTAL USD.*109[.,]62/);
+  assert.match(message, /Datos para facturar/);
+  assert.doesNotMatch(message, /factura (solicitada|emitida|confirmada)/i);
+});
+
 test("removes the internal master reapproval marker from a customer note", () => {
   assert.equal(
     sanitizeWhatsAppCustomerNote(

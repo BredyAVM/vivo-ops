@@ -397,7 +397,7 @@ export function buildWhatsAppOrderSummaryText(input: WhatsAppOrderSummaryInput) 
   pushSeparatedField(parts, 'Cambio', input.paymentChangeText);
   pushSeparatedField(parts, 'Nota de pago', input.paymentNote);
   pushSeparatedField(parts, 'Estatus de pago', input.paymentStatus);
-  pushSeparatedField(parts, 'Factura', buildDocumentText(input.invoice));
+  pushSeparatedField(parts, 'Datos para facturar', buildDocumentText(input.invoice));
   pushSeparatedField(parts, 'Nota de entrega', buildDeliveryNoteText(input.deliveryNote));
   pushSeparatedField(parts, 'Nota', sanitizeWhatsAppCustomerNote(input.notes));
 

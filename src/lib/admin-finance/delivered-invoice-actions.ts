@@ -17,7 +17,7 @@ async function invoice(orderId: number, request: (InvoiceCompany & { version: st
     p_order_id: orderId, p_request: request,
   });
   if (error) throw new Error(['P0001','22023','40001','42501'].includes(error.code)
-    ? error.message : 'No se pudo procesar la solicitud. Actualiza la orden y revisa los datos.');
+    ? error.message : 'No se pudo procesar el IVA. Actualiza la orden y revisa los datos.');
   return data;
 }
 
@@ -31,15 +31,15 @@ export async function previewDeliveredInvoice(orderId: number) {
   }
 }
 
-export async function requestDeliveredInvoice(orderId: number, version: string, profile: InvoiceCompany) {
+export async function addDeliveredOrderIva(orderId: number, version: string, profile: InvoiceCompany) {
   try {
-    if (!version || !profile) throw new Error('Vuelve a abrir la factura.');
+    if (!version || !profile) throw new Error('Vuelve a abrir «Agregar IVA».');
     const { company, rif, address, phone } = profile;
     const data = await invoice(orderId, { version, company, rif, address, phone });
-    if (data?.saved !== true) throw new Error('Revisa el estado de la factura antes de intentar de nuevo.');
+    if (data?.saved !== true) throw new Error('Verifica el IVA en la orden antes de intentar de nuevo.');
     for (const path of ['/app/admin', '/app/master', '/app/advisor', '/app/commissions']) revalidatePath(path, 'layout');
     return { ok: true as const };
   } catch (error) {
-    return { ok: false as const, error: error instanceof Error ? error.message : 'No se pudo solicitar la factura.' };
+    return { ok: false as const, error: error instanceof Error ? error.message : 'No se pudo agregar el IVA.' };
   }
 }
