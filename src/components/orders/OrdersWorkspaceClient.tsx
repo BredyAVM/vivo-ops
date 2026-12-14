@@ -27,6 +27,7 @@ import { adminWorkspaceHref } from "@/lib/navigation/admin-workspace";
 import { appContextHref } from "@/lib/navigation/return-navigation";
 import DeliveredOrderCommissionEditor from "@/app/app/commissions/_components/DeliveredOrderCommissionEditor";
 const DeliveredOrderPriceEditor = dynamic(() => import("@/components/orders/DeliveredOrderPriceEditor"), { ssr: false });
+const DeliveredInvoice = dynamic(() => import("@/components/orders/DeliveredInvoice"), { ssr: false });
 const EventOrderEditor = dynamic(() => import("@/components/orders/EventOrderEditor"), { ssr: false });
 import MasterClientSearchResults from "@/app/app/master/_components/MasterClientSearchResults";
 import { ordersWorkspaceNavigation, type OrdersWorkspaceSurface } from "@/lib/orders/workspace-navigation";
@@ -1295,6 +1296,7 @@ function OrderDetailPanel({
   kitchenDispatchLabel,
   onTabChange,
   onRetryDetail,
+  onInvoiceSaved,
   inventoryRevision,
   readInventory,
   onClose,
@@ -1317,6 +1319,7 @@ function OrderDetailPanel({
   kitchenDispatchLabel: string;
   onTabChange: (tab: DetailTab) => void;
   onRetryDetail: () => void;
+  onInvoiceSaved: () => void;
   inventoryRevision: string;
   readInventory: (orderId: number, revision: string) => Promise<MasterOpsOrderInventoryPreview>;
   onClose: () => void;
@@ -2449,6 +2452,10 @@ function OrderDetailPanel({
                 <div className="mt-1 text-[12px] text-[#B7B7C2]">{actionLabel}</div>
               </div>
               <div className="grid gap-2">
+                {!isIncompleteOrder && !detailLoading && !detailError && (isAdmin || roles.includes("master")) &&
+                  order.status === "delivered" && !order.hasInvoice && order.balanceUsd > 0.005 ? (
+                  <DeliveredInvoice key={order.id} orderId={Number(order.id)} onSaved={onInvoiceSaved} />
+                ) : null}
                 {directActions.length > 0 ? (
                   directActions.map((action) => {
                     const isRunning = runningAction === `${action.key}:${order.id}`;
@@ -5337,6 +5344,7 @@ export default function OrdersWorkspaceClient({
           kitchenDispatchLabel={kitchenDispatch.label(selectedOrder.id)}
           onTabChange={setSelectedDetailTab}
           onRetryDetail={refreshSelectedOrderDetail}
+          onInvoiceSaved={() => { refreshSelectedOrderDetail(); requestOpsRefresh(); }}
           inventoryRevision={`${snapshotAt}:${detailRequestVersion}`}
           readInventory={readInventory}
           onClose={closeOrderDetail}
