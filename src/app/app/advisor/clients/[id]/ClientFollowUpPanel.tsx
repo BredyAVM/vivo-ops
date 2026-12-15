@@ -117,7 +117,7 @@ export default function ClientFollowUpPanel(props: ClientFollowUpPanelProps) {
             <fieldset>
               <legend className="text-xs font-medium text-[#D4D9E4]">Registro manual</legend>
               <p className="mt-1 text-[10px] leading-4 text-[#8B93A7]">
-                Marca el último punto que sabes que ocurrió. Si faltan pasos anteriores, se completarán automáticamente.
+                Puedes lanzar la jugada sin esperar respuesta. Marca «Respondió» solo si contestó el saludo.
               </p>
               <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                 {manualActions.map((option) => (

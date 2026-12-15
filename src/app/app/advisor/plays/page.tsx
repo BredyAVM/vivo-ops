@@ -3,7 +3,10 @@ import { getAuthContext } from '@/lib/auth';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
 import { EmptyBlock, StatusBadge } from '../advisor-ui';
 import PlayConditionsCard from './PlayConditionsCard';
-import { playValidityLabel } from '@/lib/crm/play-conditions';
+import { normalizePhoneDetailed } from '@/lib/phone/normalize-phone';
+import { readCrmCoupon } from '@/lib/crm/coupon';
+import PlayContactList, { type OutreachRow } from './PlayContactList';
+import { playLastDayLabel, playValidityLabel } from '@/lib/crm/play-conditions';
 import { offerRestLabel } from '@/lib/crm/offer-rest';
 import { isPlayFollowUpDue, workflowPresentation } from '@/lib/crm/play-member-presentation';
 import { isEvaluablePlayMember } from '@/lib/crm/no-apply';
@@ -16,6 +19,8 @@ type PlayRow = {
   status: string;
   rules_snapshot: Record<string, unknown> | null;
   advisor_guidance: string | null;
+  message_template: string | null;
+  greeting_template: string | null;
   starts_at: string | null;
   ends_at: string | null;
   gift_product_id: number | string;
@@ -28,6 +33,7 @@ type PlayRow = {
 };
 
 type ClientRow = {
+  phone: string | null;
   id: number | string;
   full_name: string | null;
 };
@@ -65,6 +71,8 @@ type BenefitOption = {
 };
 
 type MemberRow = {
+  redemptions?: Array<{ order_id: number; status: string }>;
+  selections?: Array<{ play_benefit_id: number }>;
   no_apply: Array<{ id: number; status: 'pending' | 'approved' | 'rejected' }>;
   id: number | string;
   play_id: number | string;
@@ -291,7 +299,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const playsResult = await readAdvisorPlayPages<PlayRow>((from, to) => ctx.supabase
     .from('crm_plays')
     .select(`
-      id, name, description, status, rules_snapshot, advisor_guidance,
+      id, name, description, status, rules_snapshot, advisor_guidance, greeting_template, message_template,
       starts_at, ends_at, gift_product_id, gift_quantity,
       benefit_selection_mode, purchase_requirement_mode, minimum_order_amount_usd, benefit_recurrence_mode, benefit_fulfillment,
       assigned:crm_play_members!inner()
@@ -336,14 +344,17 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
 
   const isHistorical = advisorPlayIsReadOnly(selectedPlay, period.selectedMonth, requestNow);
 
-  const [membersResult, benefitOptionsResult, benefitUpgradesResult] = await Promise.all([
+  const interactive = !isHistorical && selectedPlay.status === 'active'
+    && (!selectedPlay.starts_at || Date.parse(selectedPlay.starts_at) <= requestNow.getTime());
+  const [membersResult, benefitOptionsResult, benefitUpgradesResult, purchases] = await Promise.all([
     readAdvisorPlayPages<MemberRow>((from, to) => ctx.supabase
       .from('crm_play_members')
       .select(`
         id, play_id, client_id, workflow_status, benefit_status, purchase_count,
         days_since_last_purchase, contact_attempt_count,
         contacted_at, responded_at, play_launched_at, next_follow_up_at,
-        client:clients(id, full_name),
+        client:clients(id, full_name${interactive ? ', phone' : ''}),
+        ${interactive ? 'redemptions:crm_play_redemptions(order_id,status), selections:crm_play_member_benefit_selections(play_benefit_id),' : ''}
         no_apply:crm_play_no_apply_requests(id,status)
       `)
       .eq('play_id', Number(selectedPlay.id))
@@ -365,6 +376,12 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       .eq('play_id', Number(selectedPlay.id))
       .order('sort_order', { ascending: true })
       .order('id', { ascending: true }),
+    interactive && selectedPlay.starts_at ? readAdvisorPlayPages<{ id: number; client_id: number; created_at: string }>((from, to) => ctx.supabase
+      .from('orders').select('id,client_id,created_at')
+      .eq('attributed_advisor_id', ctx.user.id).eq('status', 'delivered').gt('total_usd', 0)
+      .gte('created_at', selectedPlay.starts_at).lt('created_at', requestNow.toISOString())
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to))
+      : { data: [], error: null },
   ]);
 
   if (membersResult.error) console.error('Unable to load advisor CRM play members', membersResult.error.message);
@@ -403,6 +420,30 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
 
   // This is a server-only request snapshot used to classify due follow-ups consistently.
   const now = requestNow.getTime();
+  const latestPurchase = new Map<number, {id: number; created_at: string}>();
+  for (const order of purchases.data) if (!latestPurchase.has(Number(order.client_id))) latestPurchase.set(Number(order.client_id), order);
+  const coupon = readCrmCoupon(selectedPlay.rules_snapshot);
+  const outreach: OutreachRow[] = interactive ? allMembers
+    .filter(m => isEvaluablePlayMember(m) || latestRequest(m)?.status === 'approved')
+    .map(m => {
+      const client = one(m.client);
+      const selected = new Set(m.selections?.map(s => Number(s.play_benefit_id)));
+      const options = selected.size ? benefitOptions.filter(option => selected.has(option.id)) : benefitOptions;
+      const linked = m.redemptions?.find(r => r.status === 'reserved') ?? m.redemptions?.find(r => r.status === 'redeemed');
+      const ordinary = latestPurchase.get(Number(m.client_id));
+      const since = m.contacted_at || m.play_launched_at;
+      const ordinaryId = ordinary && since && Date.parse(ordinary.created_at) >= Date.parse(since) ? ordinary.id : null;
+      return {
+        id: Number(m.id), clientId: Number(m.client_id), name: client?.full_name?.trim() || 'Cliente sin nombre',
+        phone: normalizePhoneDetailed(client?.phone ?? null).e164?.slice(1) || null,
+        contacted_at: m.contacted_at, responded_at: m.responded_at, play_launched_at: m.play_launched_at,
+        benefit_status: linked?.status || m.benefit_status, workflow_status: m.workflow_status,
+        next_follow_up_at: m.next_follow_up_at, purchases: numberValue(m.purchase_count),
+        days: m.days_since_last_purchase == null ? null : numberValue(m.days_since_last_purchase), request: latestRequest(m)?.status ?? null, due: isDue(m, now),
+        orderId: linked ? Number(linked.order_id) : ordinaryId,
+        benefit: coupon?.label || options.map(o => o.quantity + ' × ' + o.name).join(selectedPlay.benefit_selection_mode === 'multiple' ? ' y ' : ' o ') || 'tu beneficio',
+      };
+    }) : [];
   const pendingCount = members.filter((member) => member.benefit_status !== 'redeemed' && !member.contacted_at).length;
   const contactedCount = members.filter((member) => Boolean(member.contacted_at)).length;
   const respondedCount = members.filter((member) => Boolean(member.responded_at)).length;
@@ -461,7 +502,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
             </p>
           </div>
           <div className="max-w-[52%] truncate rounded-full border border-[#564511] bg-[#2A2209] px-2.5 py-1 text-right text-[10px] font-medium text-[#F7DA66]">
-            {benefitOptions.length === 1
+            {coupon ? coupon.label : benefitOptions.length === 1
               ? `${benefitOptions[0]?.quantity.toLocaleString('es-VE')} × ${benefitOptions[0]?.name}`
               : selectedPlay.benefit_selection_mode === 'multiple'
                 ? `${benefitOptions.length} opciones · uno o varios`
@@ -472,7 +513,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
           {selectedPlay.description?.trim() || 'Reconocimiento preparado para este grupo de clientes.'}
         </p>
         <div className="mt-2">
-          <PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={!isHistorical} />
+          <PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} />
         </div>
 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
@@ -505,6 +546,13 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
         </div>
       </section>
 
+      {interactive && !membersResult.error ? <>
+        {purchases.error && <p className="text-xs text-amber-200">No se pudieron consultar compras sin canje.</p>}
+        <PlayContactList key={String(selectedPlay.id)} rows={outreach} initialView={view} href={currentHref}
+          greeting={selectedPlay.greeting_template} proposal={selectedPlay.message_template}
+          advisor={String(ctx.user.user_metadata?.full_name || ctx.user.user_metadata?.name || 'tu asesor')}
+          validity={playLastDayLabel(selectedPlay.ends_at)} endsAt={selectedPlay.ends_at} daily={selectedPlay.benefit_recurrence_mode === 'daily'} />
+      </> : <>
       <div className="grid grid-cols-4 gap-1.5">
         <CompactStat label="Total" value={members.length} />
         <CompactStat label="Pendientes" value={pendingCount} />
@@ -604,6 +652,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
           })
         )}
       </section>
+      </>}
     </div>
   );
 }

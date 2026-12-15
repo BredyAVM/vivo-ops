@@ -1,4 +1,5 @@
 'use client';
+import { DEFAULT_GREETING } from '@/lib/crm/play-message';
 import WorkspaceForm from '@/components/navigation/WorkspaceForm';
 
 import Link from '@/components/navigation/ContextLink';
@@ -59,6 +60,7 @@ export type MasterPlay = {
   name: string;
   description: string | null;
   advisorGuidance: string | null;
+  greetingTemplate: string | null;
   messageTemplate: string | null;
   status: 'draft' | 'frozen' | 'active' | 'paused' | 'closed' | 'cancelled';
   rules: Record<string, unknown>;
@@ -441,6 +443,7 @@ function PlayDefinitionForm({
   const [name, setName] = useState(play?.name ?? '');
   const [description, setDescription] = useState(play?.description ?? '');
   const [advisorGuidance, setAdvisorGuidance] = useState(play?.advisorGuidance ?? '');
+  const [greetingTemplate, setGreetingTemplate] = useState(play?.greetingTemplate ?? DEFAULT_GREETING);
   const [messageTemplate, setMessageTemplate] = useState(play?.messageTemplate ?? '');
   const [kind, setKind] = useState<PlayKind>(() => (play ? (stringValue(rules.play_type) || play.seriesKey) as PlayKind : 'custom'));
   const [startsOn, setStartsOn] = useState(play ? playDateInput(play.startsAt) : today);
@@ -642,6 +645,7 @@ function PlayDefinitionForm({
       name,
       description,
       advisorGuidance,
+      greetingTemplate,
       messageTemplate,
       kind,
       startsOn,
@@ -757,12 +761,15 @@ function PlayDefinitionForm({
                 placeholder="Tono, momento recomendado y cómo presentar el detalle."
               />
             </Field>
-            <Field label="Mensaje listo para copiar" hint="Usa las variables disponibles">
+            <Field label="1 · Saludo" hint="Se abre primero. Usa [Nombre] y evita adelantar la oferta.">
+              <textarea className={`${inputClass} min-h-20 resize-y py-2`} value={greetingTemplate} onChange={event => setGreetingTemplate(event.target.value)} maxLength={500} placeholder={DEFAULT_GREETING} />
+            </Field>
+            <Field label="2 · Propuesta" hint="Se puede enviar sin esperar respuesta. Evita repetir el saludo.">
               <textarea
                 className={`${inputClass} min-h-28 resize-y py-2`}
                 value={messageTemplate}
                 onChange={(event) => setMessageTemplate(event.target.value.slice(0, 6000))}
-                placeholder="Epa {nombre}…"
+                placeholder="Tenemos un detalle para ti…"
               />
               <div className="mt-1.5 flex flex-wrap gap-1 text-[9px] text-cyan-100/60">
                 <span className="rounded-full border border-cyan-400/20 px-2 py-0.5">{'{nombre}'}</span>
@@ -1486,10 +1493,11 @@ function PublishedPlayEditor({
   manualClientSuggestions: ManualPlayClientSuggestion[];
   amendments: PlayAmendment[];
   busy: boolean;
-  onAmendMessage: (input: { messageTemplate: string; advisorGuidance: string; reason: string }) => void;
+  onAmendMessage: (input: { greetingTemplate: string; messageTemplate: string; advisorGuidance: string; reason: string }) => void;
   onAddClient: (input: { clientId: number; advisorId: string; reason: string }) => void;
   onExcludeAdvisor: (input: { advisorId: string; reason: string }) => void;
 }) {
+  const [greetingTemplate, setGreetingTemplate] = useState(play?.greetingTemplate ?? DEFAULT_GREETING);
   const [messageTemplate, setMessageTemplate] = useState(play.messageTemplate ?? '');
   const [advisorGuidance, setAdvisorGuidance] = useState(play.advisorGuidance ?? '');
   const [messageReason, setMessageReason] = useState('');
@@ -1530,7 +1538,10 @@ function PublishedPlayEditor({
           <div className="text-xs font-semibold">Mensaje y pauta para el asesor</div>
           <p className="mt-0.5 text-[9px] text-[#9B9BA7]">El texto nuevo se muestra de inmediato; la versión anterior queda en el historial.</p>
           <div className="mt-2 space-y-2">
-            <Field label="Mensaje para copiar">
+            <Field label="1 · Saludo" hint="Usa [Nombre] para personalizarlo">
+              <textarea className={`${inputClass} min-h-16 resize-y py-2`} value={greetingTemplate} onChange={event => setGreetingTemplate(event.target.value)} maxLength={500} placeholder={DEFAULT_GREETING} />
+            </Field>
+            <Field label="2 · Propuesta">
               <textarea className={`${inputClass} min-h-28 resize-y py-2`} value={messageTemplate} onChange={(event) => setMessageTemplate(event.target.value)} maxLength={6000} />
             </Field>
             <Field label="Pauta interna">
@@ -1542,7 +1553,7 @@ function PublishedPlayEditor({
                 type="button"
                 className={buttonSecondary}
                 disabled={busy}
-                onClick={() => onAmendMessage({ messageTemplate, advisorGuidance, reason: messageReason })}
+                onClick={() => onAmendMessage({ greetingTemplate, messageTemplate, advisorGuidance, reason: messageReason })}
               >
                 Guardar texto
               </button>
@@ -1714,6 +1725,7 @@ function MemberList({
                       <span className="truncate text-xs font-semibold text-amber-100 underline decoration-amber-200/40 underline-offset-2 group-hover:text-amber-200">{member.clientName}</span>
                     </span>
                     <span className={`mt-1 inline-flex max-w-full rounded-full border px-1.5 py-0.5 text-[9px] leading-none ${presentation.chip}`}>{presentation.label}</span>
+                    {member.playLaunchedAt && <span className="ml-1 text-[10px] text-[#B7B7C2]">Lanzada · {member.respondedAt ? 'Respondió al saludo' : 'Sin respuesta registrada al saludo'}</span>}
                   </Link>
                   <div className="mt-0.5 truncate text-[9px] text-[#9B9BA7]">#{member.clientId} · última {dateLabel(member.lastPurchaseOn)}</div>
                 </div>

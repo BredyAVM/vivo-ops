@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { getAuthContext } from '@/lib/auth';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
+import { afterGreeting, DEFAULT_GREETING, firstName, renderPlayMessage } from '@/lib/crm/play-message';
 import { normalizePhoneDetailed } from '@/lib/phone/normalize-phone';
 import { EmptyBlock, MetricCard, PageIntro, SectionCard, StatusBadge } from '../../advisor-ui';
 import ClientBenefitSelector from './ClientBenefitSelector';
@@ -80,6 +81,7 @@ type PlayRecord = {
   name: string;
   description: string | null;
   advisor_guidance: string | null;
+  greeting_template: string | null;
   message_template: string | null;
   status: string;
   starts_at: string | null;
@@ -337,7 +339,7 @@ export default async function AdvisorClientProfilePage({
         last_contact_at, next_follow_up_at, last_note, last_event_at,
         play:crm_plays(
           id, name, description, status, starts_at, ends_at,
-          advisor_guidance, message_template,
+          advisor_guidance, greeting_template, message_template,
           gift_product_id, gift_quantity, benefit_selection_mode,
           purchase_requirement_mode, minimum_order_amount_usd, benefit_recurrence_mode, benefit_fulfillment
         )
@@ -498,12 +500,15 @@ export default async function AdvisorClientProfilePage({
       <div className="flex gap-2">
         {whatsappHref ? (
           <WhatsAppContactButton
-            whatsappHref={whatsappHref}
+            whatsappHref={selectedMember && selectedPlay && isPlayActive && !selectedMember.contacted_at && selectedMember.benefit_status === 'available'
+              ? whatsappHref + '?text=' + encodeURIComponent(renderPlayMessage(selectedPlay.greeting_template || DEFAULT_GREETING, {
+                clientName: firstName(profile.client.full_name), advisorName, benefitLabel: '', validityLabel: playLastDayLabel(selectedPlay.ends_at),
+              })) : whatsappHref}
             playMemberId={selectedMember ? numberValue(selectedMember.id) : null}
             shouldRecordContact={Boolean(
               selectedMember
               && isPlayActive
-              && selectedMember.benefit_status !== 'redeemed'
+              && selectedMember.benefit_status === 'available'
               && !selectedMember.contacted_at
             )}
             hasContact={Boolean(selectedMember?.contacted_at)}
@@ -561,12 +566,12 @@ export default async function AdvisorClientProfilePage({
               : <StatusBadge label={memberStageLabel(selectedMember)} tone={workflowTone(selectedMember.workflow_status)} />}
           >
             <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>
-            {selectedPlay.message_template ? (
+            {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Saludo, respuesta y lanzamiento registrados. Falta la entrega.</p> : selectedPlay.message_template ? (
               <div className="mb-3">
                 <PlayMessageCard
                   guidance={selectedPlay.advisor_guidance}
-                  template={selectedPlay.message_template}
-                  clientName={profile.client.full_name?.trim() || 'amigo'}
+                  template={selectedMember.contacted_at ? afterGreeting(selectedPlay.message_template) : selectedPlay.message_template}
+                  clientName={firstName(profile.client.full_name)}
                   advisorName={advisorName}
                   benefitLabel={(selectedBenefitIds.length > 0
                     ? benefitOptions.filter((option) => selectedBenefitIds.includes(option.id))
@@ -575,7 +580,7 @@ export default async function AdvisorClientProfilePage({
                   validityLabel={playLastDayLabel(selectedPlay.ends_at)}
                   whatsappBaseHref={whatsappHref}
                   playMemberId={numberValue(selectedMember.id)}
-                  isActive={isPlayActive}
+                  isActive={isPlayActive && selectedMember.benefit_status === 'available'}
                   isCompleted={selectedMember.benefit_status === 'redeemed'}
                   isLaunched={Boolean(selectedMember.play_launched_at)}
                 />
@@ -598,16 +603,16 @@ export default async function AdvisorClientProfilePage({
               ) : null}
             </div>
             <div className="mt-3">
-              <ClientFollowUpPanel
+              {!selectedMemberReservation && <ClientFollowUpPanel
                 playMemberId={numberValue(selectedMember.id)}
-                isActive={isPlayActive}
+                isActive={isPlayActive && selectedMember.benefit_status === 'available'}
                 isCompleted={selectedMember.benefit_status === 'redeemed'}
                 stageLabel={memberStageLabel(selectedMember)}
                 hasContact={Boolean(selectedMember.contacted_at)}
                 hasGreetingResponse={Boolean(selectedMember.responded_at)}
                 isLaunched={Boolean(selectedMember.play_launched_at)}
                 contactAttemptCount={numberValue(selectedMember.contact_attempt_count)}
-              />
+              />}
             </div>
             <div className="mt-3">
               <ClientNoApplyRequest

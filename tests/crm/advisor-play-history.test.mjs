@@ -38,7 +38,7 @@ test('current active plays retain the normal client workflow, not the historical
  const current={...rows.crm_plays[0],id:50,name:'Loyal noviembre',status:'active',starts_at:'2026-11-01T04:00:00Z',ends_at:'2026-12-01T03:59:59.999Z'};
  rows.crm_plays.push(current);rows.crm_play_members.push({...rows.crm_play_members[0],id:150,play_id:50,play:current});
  const html=await historyFixture(rows).renderList();
- assert.match(html,/Activa/);assert.match(html,/Loyal noviembre/);assert.match(html,/\/app\/advisor\/clients\/20\?playMember=150/);
+ assert.match(html,/Activa/);assert.match(html,/Loyal noviembre/);assert.match(html,/Mi gestión/);assert.match(html,/Aplicada/);assert.match(html,/aria-expanded="false"/);
  assert.doesNotMatch(html,/Histórica · solo consulta|\/history\/150/);
 });
 test('foreign or unpublished membership and forged ID fail closed before reading any history',async()=>{

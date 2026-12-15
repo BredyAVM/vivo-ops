@@ -14,6 +14,11 @@ export type PlayFollowUpAction =
   | 'not_interested'
   | 'unreachable'
   | 'closed'
+  | 'clear_launch'
+  | 'clear_response'
+  | 'clear_contact'
+  | 'later'
+  | 'undo_outreach'
   | 'note';
 
 type RecordPlayFollowUpInput = {
@@ -34,6 +39,11 @@ const allowedActions = new Set<PlayFollowUpAction>([
   'not_interested',
   'unreachable',
   'closed',
+  'clear_launch',
+  'clear_response',
+  'clear_contact',
+  'later',
+  'undo_outreach',
   'note',
 ]);
 
@@ -48,6 +58,11 @@ function successMessage(action: PlayFollowUpAction) {
     not_interested: 'Resultado guardado como no interesado.',
     unreachable: 'Intento sin respuesta registrado.',
     closed: 'Seguimiento cerrado.',
+    clear_launch: 'Se desmarcó la propuesta.',
+    clear_response: 'Se desmarcó la respuesta.',
+    clear_contact: 'Se desmarcó el saludo.',
+    later: 'El cliente prefiere más tarde.',
+    undo_outreach: 'Último registro deshecho.',
     note: 'Nota agregada al historial.',
   };
 
@@ -118,7 +133,7 @@ export async function recordClientPlayFollowUpAction(input: RecordPlayFollowUpIn
       return { ok: false as const, message: error.message };
     }
 
-    const result = data as { client_id?: number | string } | null;
+    const result = data as { client_id?: number | string; undo_token?: string } | null;
     const clientId = Number(result?.client_id);
 
     revalidatePath('/app/advisor/plays');
@@ -127,7 +142,7 @@ export async function recordClientPlayFollowUpAction(input: RecordPlayFollowUpIn
       revalidatePath(`/app/advisor/clients/${Math.trunc(clientId)}`);
     }
 
-    return { ok: true as const, message: successMessage(input.action) };
+    return { ok: true as const, message: successMessage(input.action), undoToken: result?.undo_token ?? null };
   } catch (error) {
     return {
       ok: false as const,

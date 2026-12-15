@@ -64,7 +64,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
         id, series_key, version, name, description, status, rules_snapshot,
         selection_summary, metric_window, gift_product_id, gift_quantity,
         planned_budget_usd, benefit_selection_mode, purchase_requirement_mode,
-        minimum_order_amount_usd, benefit_recurrence_mode, benefit_fulfillment, advisor_guidance, message_template,
+        minimum_order_amount_usd, benefit_recurrence_mode, benefit_fulfillment, advisor_guidance, greeting_template, message_template,
         overlap_policy, benefit_stack_policy, evaluation_window_days,
         copied_from_play_id, pricing_exchange_rate_ves_per_usd, pricing_snapshot_at,
         starts_at, ends_at, snapshot_at, activated_at, closed_at, created_at
@@ -183,6 +183,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
     name: String(row.name),
     description: row.description == null ? null : String(row.description),
     advisorGuidance: row.advisor_guidance == null ? null : String(row.advisor_guidance),
+    greetingTemplate: row.greeting_template == null ? null : String(row.greeting_template),
     messageTemplate: row.message_template == null ? null : String(row.message_template),
     status: String(row.status) as MasterPlay['status'],
     rules: row.rules_snapshot && typeof row.rules_snapshot === 'object' && !Array.isArray(row.rules_snapshot)

@@ -79,7 +79,7 @@ export default function PlayMessageCard(props: Props) {
         </div>
       ) : canUseMessage ? (
         <div className="rounded-[13px] border border-[#214C73] bg-[#102338] px-3 py-2.5 text-[10px] leading-4 text-[#8CC9FF]">
-          Puedes usar este texto o escribir uno propio. Al copiarlo o abrirlo en WhatsApp se registra la jugada y se completan los hitos anteriores que falten.
+          Puedes usar este texto o escribir uno propio. Al copiar o abrir la propuesta se registra el lanzamiento. La respuesta al saludo se marca por separado.
         </div>
       ) : null}
 

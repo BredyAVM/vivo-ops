@@ -64,6 +64,7 @@ export type SavePlayDraftInput = OfferRestInput & PurchasedProductInput & {
   name: string;
   description?: string;
   advisorGuidance?: string;
+  greetingTemplate?: string;
   messageTemplate?: string;
   kind: PlayKind;
   startsOn: string;
@@ -160,6 +161,7 @@ export type PlayLifecycleCommand = 'pause' | 'resume' | 'close';
 
 export type AmendPublishedPlayMessageInput = {
   playId: number;
+  greetingTemplate?: string;
   messageTemplate?: string;
   advisorGuidance?: string;
   reason: string;
@@ -544,6 +546,7 @@ export async function savePlayDraftAction(input: SavePlayDraftInput): Promise<Pl
       name,
       description,
       advisor_guidance: advisorGuidance,
+      greeting_template: cleanText(input.greetingTemplate, 500) || null,
       message_template: messageTemplate,
       rules_snapshot: rulesSnapshot,
       selection_summary: {},
@@ -746,7 +749,8 @@ export async function amendPublishedPlayMessageAction(
     if (playId <= 0) throw new Error('La jugada no es válida.');
     if (reason.length < 3) throw new Error('Explica brevemente el motivo del cambio.');
 
-    const { error } = await ctx.supabase.rpc('crm_amend_play_message_v1', {
+    const { error } = await ctx.supabase.rpc('crm_amend_play_message_v2', {
+      p_greeting_template: cleanText(input.greetingTemplate, 500) || null,
       p_play_id: playId,
       p_message_template: cleanText(input.messageTemplate, 6000) || null,
       p_advisor_guidance: cleanText(input.advisorGuidance, 4000) || null,

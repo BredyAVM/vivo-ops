@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { renderPlayMessage } from '../../src/lib/crm/play-message.ts';
+import { afterGreeting, renderPlayMessage } from '../../src/lib/crm/play-message.ts';
+
+test('separates the legacy hello without modifying offers or names in the body', () => {
+  assert.equal(afterGreeting('Epa, [Nombre] 💛🎄 ¡Hace rato que no sabemos de ti!'), '¡Hace rato que no sabemos de ti!');
+  assert.equal(afterGreeting('Epa, [Nombre] 💛 Este mes...'), 'Este mes...');
+  assert.equal(afterGreeting('¡Gracias, [Nombre]!'), '¡Gracias, [Nombre]!');
+});
 
 const values = {
   clientName: 'Gloria',

@@ -1,3 +1,15 @@
+export const DEFAULT_GREETING = '¡Hola, [Nombre]! 💛 ¿Cómo estás?';
+
+export function firstName(fullName: string | null | undefined) {
+  return fullName?.trim().split(/\s+/)[0] || 'amigo';
+}
+
+// Some legacy scripts combine a standalone greeting with the proposal.
+// Keep the saved copy intact, and never drop meaningful text or an entire message.
+export function afterGreeting(text: string): string {
+  return text.replace(/^\s*[¡!¿]?(?:epa|hola)[, ]+\s*(?:\[nombre\]|\{nombre\})(?:[\s,!💛🎄😏👋]+)(?=\S)/iu, '').trim() || text;
+}
+
 export type PlayMessageValues = {
   clientName: string;
   advisorName: string;

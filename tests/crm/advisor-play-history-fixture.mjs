@@ -15,6 +15,8 @@ export function compile(path, overrides={}){
  const module={exports:{}};
  runInNewContext(code,{module,exports:module.exports,console,Intl,Date:Clock,URLSearchParams,require:name=>{
   if(name in overrides)return overrides[name];
+  if(name==='next/navigation')return {useRouter:()=>({refresh(){}})};
+  if(name==='next/cache')return {revalidatePath(){}};
   if(name==='next/link')return {default:({children,prefetch,...props})=>React.createElement('a',props,children)};
   if(name.startsWith('@/'))return compile('../../src/'+name.slice(2)+'.ts',overrides);
   if(name.startsWith('.')){
@@ -37,7 +39,7 @@ export function fixtureRows(){
 export function historyFixture(rows=fixtureRows()){
  const calls=[];
  const db={from(table){const filters=[];let range=null;let single=false;const q={
-  select(columns){calls.push({table,columns,filters});return q;},eq(key,value){filters.push([key,value]);return q;},in(key,values){filters.push([key,values]);return q;},order(){return q;},range(a,b){range=[a,b];return q;},maybeSingle(){single=true;return q;},
+  select(columns){calls.push({table,columns,filters});return q;},eq(key,value){filters.push([key,value]);return q;},in(key,values){filters.push([key,values]);return q;},gt(){return q;},gte(){return q;},lt(){return q;},order(){return q;},range(a,b){range=[a,b];return q;},maybeSingle(){single=true;return q;},
   then(resolve,reject){let data=(rows[table]??[]).filter(row=>filters.every(([key,value])=>{
    const actual=key==='assigned.advisor_id_snapshot'?row.owner:row[key];return Array.isArray(value)?value.includes(actual):actual===value;
   }));if(range)data=data.slice(range[0],range[1]+1);return Promise.resolve({data:single?data[0]??null:data,error:null}).then(resolve,reject);}
