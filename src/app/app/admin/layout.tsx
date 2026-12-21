@@ -10,12 +10,12 @@ export const metadata: Metadata = {
   title: 'VIVO OPS Administración',
   description: 'Centro administrativo de VIVO OPS',
   manifest: '/pwa/admin.webmanifest',
-  appleWebApp: { capable: true, title: 'VIVO Admin', statusBarStyle: 'black-translucent' },
+  appleWebApp: { capable: true, title: 'VIVO Admin', statusBarStyle: 'black' },
   icons: { apple: '/pwa/admin-180.png' },
 };
 
 export const viewport: Viewport = {
-  width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#0B0B0D',
+  width: 'device-width', initialScale: 1, viewportFit: 'contain', themeColor: '#0B0B0D',
 };
 
 export const dynamic = 'force-dynamic';

@@ -66,8 +66,10 @@ test('payments, refunds and rate fields have visible currency labels, not placeh
   const orders = read('src/components/orders/OrdersWorkspaceClient.tsx');
   assert.equal((orders.match(/Monto · \{currencyLabel\(account\?\.currencyCode\)\}/g) ?? []).length, 3);
   assert.equal((orders.match(/Tasa · Bs\/USD/g) ?? []).length, 3);
-  assert.match(orders, /Monto · \{currencyLabel\(selectedPaymentAccount\?\.currencyCode\)\}/);
-  assert.match(orders, /selectedPaymentAccount.currencyCode === "VES" \? `Pendiente \$\{formatMasterOrderBs/);
+  const entry = read('src/components/orders/OrderPaymentEntry.tsx');
+  assert.match(orders, /<OrderPaymentEntry[^>]*currency=\{selectedPaymentAccount\.currencyCode === "VES" \? "VES" : "USD"\}/);
+  assert.match(entry, /Monto recibido · \{currency === 'VES' \? 'Bs' : 'USD'\}/);
+  assert.match(entry, /currency === 'VES' \? quote\.pendingBs : quote\.pendingUsd/);
   const movement = read('src/app/app/admin/finanzas/cuentas/movimiento/AdminMovementForm.tsx');
   assert.match(movement, /Comisión bancaria · \$\{currencyLabel\(account\?\.currencyCode\)\}/);
   const catalog = read('src/components/admin/CatalogPricesForm.tsx');

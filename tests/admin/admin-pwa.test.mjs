@@ -32,6 +32,22 @@ test('Admin installation has a distinct identity, in-scope start URL, branded ic
   assert.doesNotMatch(layout, /maximumScale|userScalable/);
 });
 
+test('Admin prevents iPhone focus zoom by sizing fields before focus on narrow and touch screens', () => {
+  const css = read('src/app/globals.css');
+  const mobile = css.match(/@media \(max-width: 767px\), \(pointer: coarse\) \{([\s\S]*?)^}/m)?.[1] ?? '';
+  assert.match(mobile, /\.admin-workspace :is\(input, select, textarea\):not\(\[type='hidden'\]\) \{[^}]*max-width: 100%;[^}]*font-size: max\(16px, 1rem\);/);
+});
+
+test('Admin keeps the top navigation and order close controls below the iPhone status bar', () => {
+  const layout = read('src/app/app/admin/layout.tsx');
+  assert.match(layout, /statusBarStyle: 'black'/);
+  assert.match(layout, /viewportFit: 'contain'/);
+  assert.match(read('src/app/app/admin/_components/AdminShell.tsx'), /calc\(0\.75rem\+env\(safe-area-inset-top,0px\)\)/);
+  const css = read('src/app/globals.css');
+  assert.match(css, /\.admin-workspace \.order-detail-dialog \{[^}]*env\(safe-area-inset-top,[^}]*env\(safe-area-inset-bottom,/);
+  assert.match(css, /\.admin-workspace \[data-dialog-close\] \{[^}]*min-width: 44px;[^}]*min-height: 44px;/);
+});
+
 test('Admin and existing Master registrations are independent; no Advisor worker is replaced', () => {
   assert.deepEqual(operationsPushWorker('admin'), { script: '/admin-sw.js', scope: '/app/admin' });
   assert.deepEqual(operationsPushWorker('master'), { script: '/vivo-sw.js', scope: '/app/' });
