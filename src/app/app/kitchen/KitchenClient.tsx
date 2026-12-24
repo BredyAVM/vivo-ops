@@ -21,6 +21,7 @@ import {
   updateKitchenEtaAction,
 } from '../master/dashboard/actions';
 import { acknowledgeKitchenOrderChangesAction, takeOrderForKitchenAction, type KitchenTakeResult } from './actions';
+import { kitchenPrefriedAction, type KitchenSplit } from './actions';
 
 export type KitchenOrderItem = {
   id: number;
@@ -76,7 +77,106 @@ function KitchenBurgerComanda({ row, print = false }: { row: KitchenTicketRow; p
   );
 }
 
+function KitchenPrefriedEditor({ order, disabled, edits }: {
+  order: KitchenOrder;
+  disabled: boolean;
+  edits: Map<number, 'editing' | 'saving'>;
+}) {
+  const [rows, setRows] = useState<KitchenSplit[] | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [value, setValue] = useState('');
+  const [shortage, setShortage] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const row = rows?.find(item => item.raw_id === selected);
+  const units = Number(value);
+  const valid = row && /^\d+$/.test(value) && units <= row.eligible;
+  const id = order.id;
+  useEffect(() => () => { edits.delete(id); }, [edits, id]);
+
+  function closeEdit() {
+    edits.delete(id);
+    setSelected(null);
+    setShortage(false);
+    setError('');
+  }
+
+  async function request(save: boolean) {
+    if (busy || (save && !valid)) return;
+    setBusy(true);
+    setNotice('');
+    setError('');
+    if (save) edits.set(id, 'saving');
+    try {
+      const result = await kitchenPrefriedAction(id, save && row ? {
+        rawId: row.raw_id, units, version: row.version, shortage,
+      } : undefined);
+      if (!result.rows) {
+        setError(result.error);
+        return;
+      }
+      setRows(result.rows);
+      if (save) {
+        const warn = shortage || result.rows.some(item => item.raw_id === selected && item.over_free);
+        setNotice(warn ? 'Guardado. Diferencia para revisión de Máster.' : 'Guardado. Se descuenta al marcar lista.');
+      }
+      closeEdit();
+    } catch {
+      setError('Sin confirmación. Vuelve a consultar antes de marcar lista.');
+    } finally {
+      if (edits.get(id) === 'saving') edits.set(id, 'editing');
+      setBusy(false);
+    }
+  }
+
+  return <div className="space-y-2 text-xs">
+    {!rows && order.prefriedSummary?.map(line => <p className="text-amber-200" key={line}>{line}</p>)}
+    {!row && <button type="button" disabled={disabled || busy}
+      className="min-h-10 w-full rounded-xl border border-white/15 font-bold disabled:opacity-50"
+      onClick={() => rows ? setRows(null) : void request(false)}>
+      {busy ? 'Consultando…' : rows ? 'Cerrar prefritos' : 'Prefritos · revisar uso'}
+    </button>}
+    {rows?.length === 0 && <p>Sin productos que puedan cubrirse con prefritos.</p>}
+    {!row && rows?.map(item => <button type="button" key={item.raw_id} disabled={disabled || busy}
+      className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/5 p-3 text-left"
+      onClick={() => {
+        setSelected(item.raw_id);
+        setValue(String(item.units));
+        setNotice('');
+        edits.set(id, 'editing');
+      }}>
+      <span>{item.name}<br />{item.mode === 'reported' ? 'Indicado' : 'Previsto'}: {item.units} de {item.eligible} UND</span>
+      <span className="font-bold text-[#FEEF00]">Ajustar</span>
+    </button>)}
+    {row && <fieldset disabled={busy || disabled} className="space-y-3 rounded-xl border border-white/15 p-3">
+      <label className="block font-bold">{row.name} · Prefritas usadas (UND)
+        <input inputMode="numeric" value={value} onChange={e => setValue(e.target.value)}
+          onFocus={e => e.currentTarget.select()}
+          className="mt-2 h-11 w-full rounded-lg border border-white/20 bg-black/40 px-3 text-base" />
+      </label>
+      <p>{valid ? `${row.eligible - units} crudas + ${units} prefritas = ${row.eligible} UND` : `Indica de 0 a ${row.eligible} UND enteras.`}</p>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={shortage} onChange={e => setShortage(e.target.checked)} />
+        Faltaron crudas · avisar a Máster
+      </label>
+      <p className="text-white/70">Esto no descuenta pérdidas. Registra las mermas o averías una sola vez en Inventario.</p>
+      <div className="flex gap-2">
+        <button type="button" onClick={closeEdit} className="flex-1 rounded-lg border border-white/20 p-3">Cancelar</button>
+        <button type="button" onClick={() => void request(true)} disabled={!valid || busy}
+          className="flex-1 rounded-lg bg-[#FEEF00] p-3 font-bold text-black disabled:opacity-50">
+          {busy ? 'Guardando…' : 'Guardar uso'}
+        </button>
+      </div>
+    </fieldset>}
+    {notice && rows && <p role="status" className="text-emerald-200">{notice}</p>}
+    {error && <p role="alert" className="text-amber-200">{error} <button type="button" disabled={busy}
+      className="underline" onClick={() => void request(false)}>Volver a consultar</button></p>}
+  </div>;
+}
+
 export type KitchenOrder = {
+  prefriedSummary?: string[];
   id: number;
   orderNumber: string;
   displayNumber: string;
@@ -480,6 +580,7 @@ export default function KitchenClient({
   const [isPending, startActionTransition] = useTransition();
   const [isRefreshPending, startRefreshTransition] = useTransition();
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [prefriedEdits] = useState(() => new Map<number, 'editing' | 'saving'>());
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const actionInFlightRef = useRef(false);
@@ -1573,6 +1674,7 @@ export default function KitchenClient({
                                 </div>
                               </div>
                             </div>
+                            <KitchenPrefriedEditor order={order} edits={prefriedEdits} disabled={isPending || connectionState === 'offline'} />
                             <div className="grid grid-cols-2 gap-2">
                               <button
                                 type="button"
@@ -1591,9 +1693,14 @@ export default function KitchenClient({
                                 type="button"
                                 disabled={isPending || connectionState === 'offline'}
                                 onClick={() => {
-                                  const confirmed = window.confirm(
-                                    `¿Confirmas que la orden #${order.displayNumber} está lista?`
-                                  );
+                                  const edit = prefriedEdits.get(order.id);
+                                  if (edit === 'saving') {
+                                    setActionNotice('Guardando prefritos. En cuanto termine, vuelve a marcar lista.');
+                                    return;
+                                  }
+                                  const confirmed = window.confirm(edit === 'editing'
+                                    ? 'Hay prefritos sin guardar. ¿Marcar lista con el último reparto guardado y descartar los cambios?'
+                                    : `¿Confirmas que la orden #${order.displayNumber} está lista?`);
                                   if (!confirmed) return;
                                   runAction(readyActionKey, async () => {
                                     await markReadyAction({ orderId: order.id });

@@ -22,7 +22,7 @@ test('automatic prefried consumption uses physical stock once and preserves mast
    "create table order_timeline_event_recipients(event_id bigint,target_role text,target_user_id uuid,requires_action boolean);"+
    "create table test_inventory_issues(order_id bigint,kind text,stage text,payload jsonb);"+
    "create function app_private.inventory_catalog_is_ready_v1()returns boolean language sql as $$select true$$;"+
-   "create function app_private.inventory_record_order_issue_v1(bigint,text,text,text,text,text,uuid,jsonb)returns void language sql as $$insert into test_inventory_issues values($1,$2,$3,$8)$$;"+
+   "create function app_private.inventory_record_order_issue_v1(bigint,text,text,text,text,text,uuid,jsonb)returns void language sql as $$insert into public.test_inventory_issues values($1,$2,$3,$8)$$;"+
    "create function app_private.inventory_resolve_order_issue_v1(bigint,text,text,bigint,text)returns void language sql as $$select$$;"+
    "create function app_private.inventory_item_capacity_v1(bigint,timestamptz,bigint)returns jsonb language sql as $$select jsonb_build_object('status','available','available_without_affecting_commitments',current_stock_units,'available_without_incoming',current_stock_units)from public.inventory_items where id=$1$$;"+
    "insert into inventory_items(id,name,unit_name,current_stock_units,inventory_group)values(1,'Crudo','UND',0,'raw'),(2,'Bebida','UND',20,'beverages'),(3,'Salsa','UND',10,'sauces'),(4,'Prefrito','servicio',2,'prefried');"+
@@ -39,6 +39,13 @@ test('automatic prefried consumption uses physical stock once and preserves mast
   await db.exec(readFileSync('supabase/migrations/20261209150549_inventory_protect_pending_prefried_commitments_v1.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/20261209151833_inventory_dated_coverage_plan_v1.sql','utf8'));
   await db.exec(readFileSync('supabase/migrations/20261209153834_inventory_coverage_free_prefried_v1.sql','utf8'));
+  await db.exec("alter table inventory_planned_flows add column if not exists capture_details jsonb not null default '{}'");
+  // Mirror the timestamps set by inventory_close_order_commitments_v1 in production.
+  await db.exec(`create or replace function app_private.inventory_close_order_commitments_v1(bigint,text,uuid)
+   returns integer language plpgsql as $$declare n integer;begin
+    update public.inventory_planned_flows set status=$2,resolved_at=now(),resolved_by_user_id=$3
+    where order_id=$1 and status in ('active','draft');get diagnostics n=row_count;return n;end$$;`);
+  await db.exec(readFileSync('supabase/migrations/20261224133103_inventory_kitchen_prefried_split_v1.sql','utf8'));
   await db.exec("create trigger inventory_order_sale_cutover_v1 after update of status on orders for each row execute function app_private.inventory_order_sale_cutover_trigger_v1();");
   const one=async<T=unknown,>(sql:string,args:unknown[]=[]) => (await db.query<{v:T}>(sql,args)).rows[0]?.v;
   const auth=async()=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[admin]);await db.exec('set role authenticated');};
@@ -58,6 +65,70 @@ test('automatic prefried consumption uses physical stock once and preserves mast
   const stock=async(id:number)=>Number(await one('select current_stock_units as v from inventory_items where id=$1',[id]));
   const used=async(id:number)=>{await db.exec('reset role');const v=await one<any[]>('select app_private.inventory_auto_prefried_used_v1($1)as v',[id]);await auth();return v;};
   const preview=async(id:number)=>await one<any>('select inventory_preview_order_commitment_v1($1)as v',[id]);
+  const start=async(id:number)=>{await state(id,'confirmed');await state(id,'in_kitchen');};
+  const split=async(id:number,units?:number,version?:number,shortage=false)=>
+   (await one<any[]>('select inventory_kitchen_prefried_v1($1,$2,$3,$4,$5) as v',
+     [id,units==null?null:1,units??null,version??null,shortage]))[0];
+  await t.test('real kitchen use replaces the plan without posting a loss or consuming twice',async()=>{
+   await reset(50,3);const id=await order([[1,2]]);await start(id);
+   const plan=await split(id);assert.equal(plan.mode,'planned');assert.equal(plan.units,0);
+   const saved=await split(id,20,plan.version,true);assert.equal(saved.units,20);assert.equal(saved.mode,'reported');
+   assert.equal(await stock(1),50);assert.equal(await stock(4),3);
+   await assert.rejects(()=>split(id,10,plan.version),/actualizado/);
+   await assert.rejects(()=>split(id,51,saved.version),/válida/);
+   await db.exec('reset role');
+   assert.equal(await one("select count(*)::int as v from test_inventory_issues where kind='inventory_kitchen_difference'"),1);
+   assert.equal(await one("select sum(quantity_units)::float as v from inventory_planned_flows where order_id=$1 and inventory_item_id=1 and status='active'",[id]),30);
+   await auth();assert.equal((await preview(id)).automatic_prefried_preview[0].kitchen_assigned,true);
+   await state(id,'ready');assert.equal(await stock(1),20);assert.equal(await stock(4),2.2);
+   await assert.rejects(()=>split(id,0,saved.version),/preparación/);
+   await state(id,'delivered');assert.equal(await stock(1),20);assert.equal(await stock(4),2.2);
+   assert.equal((await used(id)).length,1);
+  });
+  await t.test('incoming raw does not silently change a kitchen reservation, direct services remain separate',async()=>{
+   await reset(0,4);const id=await order([[5,1],[4,1]]);await start(id);
+   assert.equal((await split(id)).units,50);
+   await db.exec('reset role');await db.exec('update inventory_items set current_stock_units=100 where id=1');await auth();
+   assert.equal((await split(id)).units,50);
+   await state(id,'ready');assert.equal(await stock(1),100);assert.equal(await stock(4),2);
+   await db.exec('reset role');
+   assert.equal(await one("select sum(quantity_units)::float as v from inventory_planned_flows where order_id=$1 and inventory_item_id=4 and status='active'",[id]),1);
+   await auth();await state(id,'out_for_delivery');await state(id,'delivered');
+   assert.equal(await stock(4),1);assert.equal(await stock(2),19);
+  });
+  await t.test('kitchen can report actual use above free stock, never automatically assigned, with a separate alert',async()=>{
+   await reset(40,1);await order([[4,1]]);const id=await order();await start(id);
+   const cook=randomUUID();await db.exec('reset role');
+   await db.query('insert into profiles(id)values($1)',[cook]);
+   await db.query("insert into user_roles values($1,'kitchen')",[cook]);
+   await db.query("select set_config('request.jwt.claim.sub',$1,false)",[cook]);await db.exec('set role authenticated');
+   const planned=await split(id);assert.equal(planned.units,0);assert.equal(planned.free,undefined);
+   const actual=await split(id,12,planned.version);assert.equal(actual.over_free,true);
+   await db.exec('reset role');
+   assert.equal(await one("select count(*)::int as v from test_inventory_issues where kind='inventory_kitchen_difference'"),1);
+   assert.equal(await one("select count(*)::int as v from inventory_movements"),0);
+   await auth();await state(id,'ready');await state(id,'delivered');
+   assert.equal(await stock(1),27);assert.equal(await stock(4),0.52);
+  });
+  await t.test('failure to reserve at kitchen start does not block taking, preparing or delivering',async()=>{
+   await reset(5,1);const id=await order();await db.exec('reset role');
+   await db.exec("alter table inventory_planned_flows add constraint test_failure check(not capture_details ? 'kitchen_split')");
+   await auth();await start(id);assert.equal((await split(id)).mode,'estimate');
+   await db.exec('reset role');
+   assert.equal(await one("select count(*)::int as v from test_inventory_issues where kind='inventory_kitchen_split_issue'"),1);
+   await db.exec('alter table inventory_planned_flows drop constraint test_failure');
+   await auth();await state(id,'ready');await state(id,'delivered');
+   assert.equal(await stock(1),0);assert.equal(await stock(4),0.2);
+  });
+  await t.test('explicit zero, skipped ready, another ticket and wholesale exclusion',async()=>{
+   await reset(0,2);const id=await order();await start(id);
+   const other=await order([[1,2]]);await start(other);assert.equal((await split(other)).units,25);
+   await split(id,0,(await split(id)).version);await state(id,'out_for_delivery');
+   assert.equal(await stock(1),-25);assert.equal(await stock(4),2);
+   await reset(50,2);const raw=await order([[6,1]]);await start(raw);assert.equal(await split(raw),undefined);
+   const pickup=await order([[1,1]],'pickup');await start(pickup);await split(pickup,10,(await split(pickup)).version);
+   await state(pickup,'delivered');assert.equal(await stock(4),1.6);assert.equal(await stock(1),35);
+  });
   const reserve=async(qty:number,status='draft',days=3)=>{
    const id=await order([[4,qty]]);
    await db.exec('reset role');
@@ -270,6 +341,7 @@ test('automatic prefried consumption uses physical stock once and preserves mast
    await state(id,'ready');assert.equal(await stock(4),1);
    await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false)");await db.exec('set role authenticated');
    await assert.rejects(()=>one('select inventory_commit_order_sale_v1($1,$2,null)as v',[randomUUID(),id]),/Solo/);
+   await assert.rejects(()=>split(id),/Acceso restringido/);
   });
  }finally{await db.close();}
 });

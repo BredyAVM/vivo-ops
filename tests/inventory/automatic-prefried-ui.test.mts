@@ -20,6 +20,11 @@ test('master sees estimate in units and services before consumption, not an appr
  assert.match(html,/no una reserva/);assert.match(html,/No requiere seleccionar una ruta/);
  assert.doesNotMatch(html,/ya descontados/);
 });
+test('master distinguishes a kitchen reservation from an estimate or a deduction',()=>{
+ const html=render({preview:mapAutomaticPrefriedUses([{...row,kitchen_assigned:true}])});
+ assert.match(html,/Reservados en cocina/);assert.match(html,/12 UND/);
+ assert.doesNotMatch(html,/no una reserva|ya descontados/);
+});
 test('master sees actual historical consumption separately after counts and delivery',()=>{
  const html=render({used:rows});
  assert.match(html,/Prefritos ya descontados/);assert.match(html,/No vuelve a descontarse al entregar/);

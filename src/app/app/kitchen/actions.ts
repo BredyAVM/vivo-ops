@@ -4,6 +4,40 @@ import { revalidatePath } from 'next/cache';
 import { getAuthContext, requireAuthContext } from '@/lib/auth';
 import { kitchenTakeAction } from '../master/dashboard/actions';
 
+export type KitchenSplit = {
+  raw_id: number; name: string; eligible: number; units: number; version: number;
+  mode: 'planned' | 'reported' | 'estimate'; over_free: boolean;
+};
+
+export async function kitchenPrefriedAction(orderId: number, edit?: {
+  rawId: number; units: number; version: number; shortage: boolean;
+}): Promise<{ rows: KitchenSplit[]; error?: never } | { error: string; rows?: never }> {
+  try {
+    const ctx = await getAuthContext();
+    if (!ctx?.roles.some(role => ['kitchen', 'admin', 'master'].includes(role))) {
+      return { error: 'Revisa tu sesión de Cocina.' };
+    }
+    if (!Number.isSafeInteger(orderId) || orderId <= 0 || (edit && (
+      !Number.isSafeInteger(edit.rawId) || edit.rawId <= 0 || !Number.isSafeInteger(edit.version) ||
+      !Number.isSafeInteger(edit.units) || edit.units < 0 || typeof edit.shortage !== 'boolean'
+    ))) return { error: 'Revisa el producto y la cantidad de UND.' };
+    const { data, error } = await ctx.supabase.rpc('inventory_kitchen_prefried_v1', {
+      p_order_id: orderId, p_raw_id: edit?.rawId ?? null, p_units: edit?.units ?? null,
+      p_version: edit?.version ?? null, p_shortage: edit?.shortage ?? false,
+    });
+    if (error || !Array.isArray(data)) {
+      if (error?.code === 'P4001') return { error: 'El reparto cambió. Vuelve a consultar antes de guardar.' };
+      if (error?.code === 'P4002') return { error: 'Revisa la cantidad de prefritos.' };
+      if (error?.code === 'P4003') return { error: 'Este pedido ya no está en preparación.' };
+      return { error: 'No se pudo confirmar el reparto. Vuelve a consultar.' };
+    }
+    if (edit) revalidatePath('/app/kitchen');
+    return { rows: data as KitchenSplit[] };
+  } catch {
+    return { error: 'No se pudo confirmar el reparto. Revisa la conexión y vuelve a consultar.' };
+  }
+}
+
 export type KitchenTakeResult =
   | { outcome: 'taken'; status: 'in_kitchen'; message: null }
   | { outcome: 'state_changed'; status: string; message: string }

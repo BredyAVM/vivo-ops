@@ -190,7 +190,8 @@ export default async function KitchenPage() {
   const orderIds = rawOrders.map((order) => order.id);
   const canonicalReadClient = createKitchenCanonicalReadClient() ?? ctx.supabase;
 
-  const [itemsResult, changeEventsResult, incidentEventsResult, crmRedemptionsResult] = await Promise.all([
+  const preparingIds = rawOrders.filter(order => order.status === 'in_kitchen').map(order => order.id);
+  const [itemsResult, changeEventsResult, incidentEventsResult, crmRedemptionsResult, splits] = await Promise.all([
     orderIds.length
       ? ctx.supabase
           .from('order_items')
@@ -236,7 +237,20 @@ export default async function KitchenPage() {
           .in('order_id', orderIds)
           .in('status', ['reserved', 'redeemed'])
       : Promise.resolve({ data: [], error: null }),
+    preparingIds.length
+      ? canonicalReadClient.from('inventory_planned_flows').select('order_id,capture_details')
+          .in('order_id', preparingIds).eq('flow_type', 'order_commitment').eq('status', 'active')
+      : Promise.resolve({ data: [] }),
   ]);
+  // A split may have two commitments. Only pass a single summary per product.
+  const prefried = new Map<number, Map<number, string>>();
+  for (const flow of splits.data ?? []) {
+    const split = flow.capture_details?.kitchen_split;
+    if (!split || !(split.units > 0)) continue;
+    const items = prefried.get(flow.order_id) ?? new Map<number, string>();
+    items.set(split.raw_id, `${split.name}: ${split.units} UND · ${split.mode === 'reported' ? 'indicado' : 'previsto'}`);
+    prefried.set(flow.order_id, items);
+  }
   const { data: itemsData, error: itemsError } = itemsResult;
   const { data: changeEventsData, error: changeEventsError } = changeEventsResult;
   const { data: incidentEventsData, error: incidentEventsError } = incidentEventsResult;
@@ -339,6 +353,7 @@ export default async function KitchenPage() {
         id: order.id,
         orderNumber: order.order_number || String(order.id),
         displayNumber: formatOrderDisplayNumber(order.id),
+        prefriedSummary: Array.from(prefried.get(order.id)?.values() ?? []),
         status: order.status,
         clientName: client?.full_name || 'Cliente',
         clientPhone: client?.phone || null,
