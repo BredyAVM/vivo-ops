@@ -62,24 +62,52 @@ test('missing or duplicate peers cannot discard a verified advisor or certify th
   }
 });
 
-test('an RPC exception is retried per advisor with at most four reads in flight, keeping authorization failures isolated', async () => {
-  let active = 0, maximum = 0;
+test('a closure-specific RPC error is isolated with at most two sequential group reads', async () => {
+  const calls: number[][] = [];
+  let active = 0;
   const client = { async rpc(_name: string, args: { p_closure_ids: number[] }) {
     const ids = args.p_closure_ids;
-    if (ids.length > 1) return { data: null, error: { message: 'Falla de un asesor' } };
-    maximum = Math.max(maximum, ++active);
+    calls.push(ids);
+    assert.equal(++active, 1);
     await new Promise(resolve => setTimeout(resolve, 5));
     active--;
-    return ids[0] === 324 ? { data: null, error: { message: 'No puedes consultar esta liquidación.' } }
-      : { data: [state(ids[0])], error: null };
+    return ids.includes(324) ? { data: null, error: { code: '42501', message: 'No puedes consultar esta liquidación.' } }
+      : { data: ids.map(state), error: null };
   } } as unknown as SupabaseClient;
-  const ids = [323,324,325,326,327,328,329];
+  const ids = [323, 325, 326, 327, 324, 328, 329];
   const result = await loadCommissionLiveCollectionResults(client, ids);
-  assert.equal(result.collections.size,6);
-  assert.equal(result.collections.get(323)?.pendingUsd,18.88);
-  assert.equal(result.collections.has(324),false);
+  assert.deepEqual(calls, [ids, ids.slice(0, 4), ids.slice(4)]);
+  assert.deepEqual([...result.collections.keys()], [323, 325, 326, 327]);
   assert.match(result.errors.get(324)!, /No puedes/);
-  assert.ok(maximum <= 4);
+  assert.equal(result.errors.size, 3);
+});
+
+test('a failed batch of ten during an outage makes one RPC and leaves every balance unverified', async () => {
+  const ids = Array.from({ length: 10 }, (_, offset) => 323 + offset);
+  for (const error of [{ code: '57014', message: 'statement timeout' }, { code: '', message: 'Failed to fetch' }, { code: '42501', message: 'permission denied for schema public' }]) {
+    const calls: number[][] = [];
+    const client = { async rpc(_name: string, args: { p_closure_ids: number[] }) {
+      calls.push(args.p_closure_ids);
+      return { data: null, error };
+    } } as unknown as SupabaseClient;
+    const result = await loadCommissionLiveCollectionResults(client, ids);
+    assert.deepEqual(calls, [ids]);
+    assert.deepEqual([...result.errors.keys()], ids);
+    assert.equal(result.collections.size, 0);
+  }
+});
+
+test('a timeout in the first split skips the second group', async () => {
+  const calls: number[][] = [];
+  const client = { async rpc(_name: string, args: { p_closure_ids: number[] }) {
+    calls.push(args.p_closure_ids);
+    return { data: null, error: calls.length === 1
+      ? { code: '22023', message: 'Liquidación no encontrada.' }
+      : { code: '57014', message: 'statement timeout' } };
+  } } as unknown as SupabaseClient;
+  const result = await loadCommissionLiveCollectionResults(client, [323, 324, 325]);
+  assert.deepEqual(calls, [[323, 324, 325], [323, 324]]);
+  assert.equal(result.errors.get(325), 'statement timeout');
 });
 
 test('foreign, non-finite and malformed responses never become payable balances', async () => {

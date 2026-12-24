@@ -14,6 +14,12 @@ export type CommissionLiveCollection = {
 };
 
 type CollectionReadOptions = { preliminaryClosureIds?: readonly number[] };
+const closureReadErrors = new Set([
+  '22023:Liquidación no encontrada.',
+  '22023:No se pudo verificar la cobranza de todas las órdenes. No se puede pagar ni transferir.',
+  '22023:El arrastre ya está vinculado: elimina el saldo inicial manual para no duplicarlo.',
+  '42501:No puedes consultar esta liquidación.',
+]);
 export type CommissionCollectionRead = {
   collections: Map<number, CommissionLiveCollection>;
   errors: Map<number, string>;
@@ -42,7 +48,9 @@ async function readCollectionBatch(supabase: SupabaseClient, closureIds: number[
   if (!closureIds.length) return { collections, errors };
   if (closureIds.length > 100 || closureIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw new Error('Consulta de liquidaciones inválida.');
   const { data, error } = await supabase.rpc('advisor_commission_collections_v1', { p_closure_ids: closureIds });
-  if (error || !Array.isArray(data)) throw new Error(error?.message || 'No se pudo verificar la cobranza actual.');
+  if (error || !Array.isArray(data)) {
+    throw new Error(error?.message || 'No se pudo verificar la cobranza actual.', { cause: error });
+  }
   const requested = new Set(closureIds);
   const preliminary = new Set(options.preliminaryClosureIds);
   const grouped = new Map<number, Record<string, unknown>[]>();
@@ -75,29 +83,42 @@ export async function loadCommissionLiveCollections(supabase: SupabaseClient, cl
   return result.collections;
 }
 
-// Display-only isolation. An RPC exception from one closure must not erase the
-// verified balances of its peers. Retry individually, at most four in flight.
+function isClosureReadError(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  const cause = error.cause as { code?: string; message?: string } | undefined;
+  return closureReadErrors.has(`${cause?.code}:${cause?.message}`);
+}
+
+// Only known closure-level errors warrant a split. An outage gets no fallback.
 export async function loadCommissionLiveCollectionResults(supabase: SupabaseClient, closureIds: number[], options: CollectionReadOptions = {}): Promise<CommissionCollectionRead> {
   if (closureIds.length > 100 || closureIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw new Error('Consulta de liquidaciones inválida.');
-  try { return await readCollectionBatch(supabase, closureIds, options); }
+  const ids = [...new Set(closureIds)];
+  try { return await readCollectionBatch(supabase, ids, options); }
   catch (error) {
     const collections = new Map<number, CommissionLiveCollection>();
     const errors = new Map<number, string>();
-    const ids = [...new Set(closureIds)];
-    if (ids.length === 1) {
-      errors.set(ids[0], error instanceof Error ? error.message : 'No se pudo verificar esta cobranza.');
+    const message = error instanceof Error ? error.message : 'No se pudo verificar esta cobranza.';
+    if (ids.length < 2 || !isClosureReadError(error)) {
+      for (const id of ids) errors.set(id, message);
       return { collections, errors };
     }
-    for (let offset = 0; offset < ids.length; offset += 4) {
-      await Promise.all(ids.slice(offset, offset + 4).map(async (id) => {
-        try {
-          const result = await readCollectionBatch(supabase, [id], options);
-          for (const [key, value] of result.collections) collections.set(key, value);
-          for (const [key, value] of result.errors) errors.set(key, value);
-        } catch (error) {
-          errors.set(id, error instanceof Error ? error.message : 'No se pudo verificar esta cobranza.');
-        }
-      }));
+    const middle = Math.ceil(ids.length / 2);
+    const groups = [ids.slice(0, middle), ids.slice(middle)];
+    let serviceError: string | undefined;
+    for (const group of groups) {
+      if (serviceError) {
+        for (const id of group) errors.set(id, serviceError);
+        continue;
+      }
+      try {
+        const result = await readCollectionBatch(supabase, group, options);
+        for (const [id, value] of result.collections) collections.set(id, value);
+        for (const [id, value] of result.errors) errors.set(id, value);
+      } catch (groupError) {
+        const groupMessage = groupError instanceof Error ? groupError.message : 'No se pudo verificar esta cobranza.';
+        for (const id of group) errors.set(id, groupMessage);
+        if (!isClosureReadError(groupError)) serviceError = groupMessage;
+      }
     }
     return { collections, errors };
   }

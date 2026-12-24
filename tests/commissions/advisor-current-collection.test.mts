@@ -152,6 +152,6 @@ test('advisor page uses one current state for tile and details and keeps agreeme
   assert.doesNotMatch(source, /\.update\(|\.insert\(|\.delete\(|calculateAdvisorCommissions/);
   const refresh = readFileSync(new URL('../../src/components/commissions/CollectionRefresh.tsx', import.meta.url), 'utf8');
   assert.match(refresh, /router.refresh\(\)/);
-  assert.match(refresh, /30000/);
+  assert.match(refresh, /setInterval\(refresh, 30_?000\)/);
   assert.doesNotMatch(refresh, /supabase|\.rpc\(|calculateAdvisorCommissions/);
 });
