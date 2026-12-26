@@ -29,6 +29,7 @@ export type PaymentConfirmationInput = {
   requireExplicitHandling?: boolean;
   requireExactChange?: boolean;
   expectedChangeDebtUsd?: number;
+  expectedFullFundUsd?: number;
 };
 
 const clean = (value: string | null | undefined) => value?.trim() || null;
@@ -36,6 +37,9 @@ const clean = (value: string | null | undefined) => value?.trim() || null;
 // Keep the same payload on a network retry. Dates, rates and balances are never
 // filled from the current clock here; the transaction resolves them once.
 export function buildPaymentConfirmationCommand(input: PaymentConfirmationInput) {
+  if (input.expectedFullFundUsd !== undefined && input.overpaymentHandling !== 'store_fund') {
+    throw new Error('El saldo cambió. Actualiza la orden y revisa de nuevo el abono al fondo.');
+  }
   const currency = input.confirmedCurrency.trim().toUpperCase();
   const changeLines = input.changeLines?.length
     ? input.changeLines
@@ -57,6 +61,7 @@ export function buildPaymentConfirmationCommand(input: PaymentConfirmationInput)
     requireExplicitHandling: input.requireExplicitHandling === true,
     requireExactChange: input.requireExactChange === true,
     ...(input.expectedChangeDebtUsd === undefined ? {} : { expectedChangeDebtUsd: input.expectedChangeDebtUsd }),
+    ...(input.expectedFullFundUsd === undefined ? {} : { expectedFullFundUsd: input.expectedFullFundUsd }),
     changeLines: changeLines.map(line => {
       const code = line.currencyCode.trim().toUpperCase();
       return { accountId: line.moneyAccountId, currency: code, amount: line.amount,

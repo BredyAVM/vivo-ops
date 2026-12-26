@@ -300,6 +300,7 @@ type DirectActionPayload = {
   payrollAmountUsd?: number;
   paidHandling?: "store_fund" | "refund" | null;
   overpaymentHandling?: "change_given" | "store_fund" | "close_difference" | null;
+  expectedFullFundUsd?: number;
   overpaymentNotes?: string | null;
   moneyLines?: MoneyLinePayload[];
   requestId?: string;
@@ -334,6 +335,7 @@ type PaymentConfirmationDraft = {
   movementDate: string;
   reviewNotes: string;
   overpaymentHandling: "" | "change_given" | "store_fund" | "close_difference";
+  expectedFullFundUsd?: number;
   overpaymentNotes: string;
   changeLines: MoneyLineDraft[];
 };
@@ -1656,6 +1658,7 @@ function OrderDetailPanel({
       return {
         ...draft,
         accountKey: nextAccountKey,
+        expectedFullFundUsd: undefined,
         amount: getSuggestedNativeAmountFromUsd(amountUsd, nextAccount, activeRate, order),
         exchangeRate,
         overpaymentHandling: "",
@@ -1674,7 +1677,7 @@ function OrderDetailPanel({
         ? {
             ...draft,
             ...patch,
-            ...(resetOverpayment ? { overpaymentHandling: "" as const, changeLines: [] } : {}),
+            ...(resetOverpayment ? { overpaymentHandling: "" as const, expectedFullFundUsd: undefined, changeLines: [] } : {}),
           }
         : draft
     );
@@ -1704,6 +1707,8 @@ function OrderDetailPanel({
       return {
         ...draft,
         overpaymentHandling: handling,
+        expectedFullFundUsd: handling === "store_fund" && order.balanceUsd === 0 &&
+          account?.currencyCode === "VES" && !report.isRetention ? excessUsd : undefined,
         changeLines:
           handling === "change_given"
             ? [newMoneyLineDraft(defaultPayoutAccount, excessUsd, activeRate, order)]
@@ -1916,6 +1921,7 @@ function OrderDetailPanel({
       isRetention: Boolean(report.isRetention),
       paymentRateReview,
       notes: draft.reviewNotes,
+      expectedFullFundUsd: draft.expectedFullFundUsd,
       overpaymentHandling:
         predictedExcessUsd > 0.005 ? draft.overpaymentHandling || null : null,
       overpaymentNotes: draft.overpaymentNotes.trim() || null,
@@ -3150,6 +3156,9 @@ function OrderDetailPanel({
                         <div className="mt-1 text-[11px] text-sky-100/80">
                           Disponible {formatMasterOrderUSD(clientFundAvailableUsd)} · cargado {formatMasterOrderUSD(fundPayoutTotalUsd)}
                         </div>
+                        <p className="mt-1 text-xs text-sky-100">
+                          El fondo puede incluir otras órdenes. Verifica el destinatario y devuelve solo el importe acordado.
+                        </p>
                       </div>
                       <button
                         className="rounded-lg border border-sky-500/30 bg-[#0B0B0D] px-2.5 py-1 text-[11px] text-sky-100 hover:border-sky-400"
@@ -3652,7 +3661,7 @@ function OrderDetailPanel({
                                   type="date"
                                   value={confirmationDraft.movementDate}
                                   onChange={(event) =>
-                                    updatePaymentConfirmationDraft(report.id, { movementDate: event.target.value })
+                                    updatePaymentConfirmationDraft(report.id, { movementDate: event.target.value }, true)
                                   }
                                 />
                               </label>
@@ -3665,8 +3674,14 @@ function OrderDetailPanel({
                             {predictedExcessUsd > 0.005 ? (
                               <div className="mt-3 rounded-xl border border-[#FEEF00]/30 bg-[#FEEF00]/10 p-3">
                                 <div className="text-[12px] font-semibold text-[#FEEF00]">
-                                  Decide que hacer con {formatMasterOrderUSD(predictedExcessUsd)} de excedente
+                                  Decide qué hacer con {formatMasterOrderUSD(predictedExcessUsd)} de excedente
                                 </div>
+                                {order.balanceUsd === 0 && !report.isRetention && (
+                                  <p className="mt-2 text-xs">
+                                    La orden ya está pagada. Verifica que sean dos cobros distintos.
+                                    Guardar en fondo acredita el pago completo al cliente. La devolución se hace aparte.
+                                  </p>
+                                )}
                                 <div className="mt-2 flex flex-wrap gap-2">
                                   <button
                                     className={[
@@ -4624,6 +4639,10 @@ export default function OrdersWorkspaceClient({
           Number((currencyCode === "VES" ? amount / Number(exchangeRate) : amount).toFixed(2)));
         const predictedExcessUsd = Number(Math.max(0, confirmedUsd - order.balanceUsd).toFixed(2));
         const overpaymentHandling = payload.overpaymentHandling ?? null;
+        if (payload.expectedFullFundUsd !== undefined &&
+            (overpaymentHandling !== "store_fund" || order.balanceUsd !== 0 || predictedExcessUsd !== payload.expectedFullFundUsd)) {
+          throw new Error("El saldo cambió. Actualiza la orden y revisa de nuevo el abono al fondo.");
+        }
         if (predictedExcessUsd > 0.005 && !overpaymentHandling) {
           throw new Error("Debes decidir que hacer con el excedente antes de confirmar.");
         }
@@ -4670,6 +4689,7 @@ export default function OrdersWorkspaceClient({
         }
 
         result = await confirmMasterOpsPaymentReportAction({
+          expectedFullFundUsd: payload.expectedFullFundUsd,
           expectedChangeDebtUsd: overpaymentHandling === "change_given"
             ? Number(Math.max(0, changeLines.reduce((sum, line) => sum + Number((line.currencyCode === "VES" ? line.amount / Number(line.exchangeRateVesPerUsd) : line.amount).toFixed(2)), 0) - predictedExcessUsd).toFixed(2))
             : 0,

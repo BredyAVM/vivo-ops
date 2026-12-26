@@ -1019,6 +1019,7 @@ export async function searchMasterOpsOrdersAction(input: {
 }
 
 export type MasterOpsPaymentConfirmationInput = {
+  expectedFullFundUsd?: number;
   expectedChangeDebtUsd?: number;
   reportId: number;
   orderId: number;

@@ -4979,6 +4979,7 @@ const [fundPayoutSaving, setFundPayoutSaving] = useState(false);
 const [paymentConfirmBoxOpen, setPaymentConfirmBoxOpen] = useState(false);
 const [paymentConfirmReportId, setPaymentConfirmReportId] = useState<number | null>(null);
 const [paymentConfirmReviewNotes, setPaymentConfirmReviewNotes] = useState('');
+const [expectedFullFundUsd, setExpectedFullFundUsd] = useState<number>();
 const [paymentConfirmOverpaymentHandling, setPaymentConfirmOverpaymentHandling] = useState<
   '' | 'change_given' | 'store_fund' | 'close_difference'
 >('');
@@ -7053,6 +7054,7 @@ const resetPaymentConfirmBox = () => {
   setPaymentConfirmReportId(null);
   setPaymentConfirmReviewNotes('');
   setPaymentConfirmOverpaymentHandling('');
+  setExpectedFullFundUsd(undefined);
   setPaymentConfirmOverpaymentNotes('');
   setPaymentConfirmChangeMoneyAccountId('');
   setPaymentConfirmChangeAmount('');
@@ -7706,6 +7708,11 @@ const handleConfirmPayment = async (o: Order, rp: PaymentReportItem) => {
     const predictedExcessUsd = Number(
       Math.max(0, rp.usdEquivalent - o.balanceUsd).toFixed(2)
     );
+    if (expectedFullFundUsd !== undefined &&
+        (paymentConfirmOverpaymentHandling !== 'store_fund' || o.balanceUsd !== 0 || predictedExcessUsd !== expectedFullFundUsd)) {
+      showToast('error', 'El saldo cambió. Actualiza la orden y revisa de nuevo el abono al fondo.');
+      return;
+    }
     const reviewNotes = paymentConfirmReviewNotes.trim();
     let overpaymentHandling: 'change_given' | 'store_fund' | 'close_difference' | null =
       predictedExcessUsd > 0.005 ? null : null;
@@ -7789,6 +7796,7 @@ const handleConfirmPayment = async (o: Order, rp: PaymentReportItem) => {
       counterpartyName: rp.payerName ?? null,
       description: `Pago confirmado desde Master Dashboard · orden ${o.id} · reporte ${rp.id}`,
       expectedChangeDebtUsd: overpaymentHandling === 'change_given' ? selectedConfirmChangeDebtUsd : 0,
+      expectedFullFundUsd,
       paymentKind: isRetentionConfirmation ? 'retention' : null,
       overpaymentHandling,
       overpaymentNotes,
@@ -7889,6 +7897,7 @@ const openConfirmPaymentBox = (o: Order, rp: PaymentReportItem) => {
     },
   ]);
   setPaymentConfirmOverpaymentHandling('');
+  setExpectedFullFundUsd(undefined);
   setPaymentConfirmBoxOpen(true);
 };
 
@@ -21468,7 +21477,8 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
       <div>
         <div className="text-[11px] font-medium text-[#F5F5F7]">Devolver fondo al cliente</div>
         <div className="mt-1 text-[11px] text-[#8A8A96]">
-          Disponible para este cliente: {fmtUSD(selectedOrderClientFundAvailableUsd)}. Si entregas mas, la diferencia queda pendiente en esta orden.
+          Disponible para este cliente {fmtUSD(selectedOrderClientFundAvailableUsd)}. Puede incluir otras órdenes.
+          Verifica el destinatario y devuelve solo el importe acordado. Si superas el fondo, la diferencia queda pendiente en esta orden.
         </div>
       </div>
       <button
@@ -21740,7 +21750,9 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
           <div className="mt-1 text-[11px] text-[#8A8A96]">
             {selectedConfirmPaymentReport.isRetention
               ? `La retención deja ${fmtUSD(selectedConfirmPaymentExcessUsd)} por encima del saldo actual de la orden.`
-              : `El cliente está pagando ${fmtUSD(selectedConfirmPaymentExcessUsd)} de más.`}
+              : selectedOrder?.balanceUsd === 0
+                ? `Orden pagada. Verifica que sean dos cobros distintos. Guardar en fondo acredita ${fmtUSD(selectedConfirmPaymentExcessUsd)} al cliente. La devolución se hace aparte.`
+                : `El cliente está pagando ${fmtUSD(selectedConfirmPaymentExcessUsd)} de más.`}
           </div>
 
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -21752,9 +21764,13 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                   ? 'border-[#FEEF00] bg-[#19150A] text-[#F5F5F7]'
                   : 'border-[#242433] bg-[#121218] text-[#B7B7C2]',
               ].join(' ')}
-              onClick={() => setPaymentConfirmOverpaymentHandling('store_fund')}
+              onClick={() => {
+                setExpectedFullFundUsd(selectedOrder?.balanceUsd === 0 && !selectedConfirmPaymentReport.isRetention &&
+                  selectedConfirmPaymentReport.currencyCode === 'VES' ? selectedConfirmPaymentExcessUsd : undefined);
+                setPaymentConfirmOverpaymentHandling('store_fund');
+              }}
             >
-              <div className="text-sm font-semibold">Fondo automático</div>
+              <div className="text-sm font-semibold">Guardar en fondo</div>
               <div className="mt-1 text-[11px]">
                 {selectedConfirmPaymentReport.isRetention
                   ? 'La retención quedará como saldo a favor del cliente.'
@@ -21770,7 +21786,7 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                   ? 'border-sky-400 bg-[#08151A] text-[#F5F5F7]'
                   : 'border-[#242433] bg-[#121218] text-[#B7B7C2]',
               ].join(' ')}
-              onClick={() => setPaymentConfirmOverpaymentHandling('change_given')}
+              onClick={() => { setExpectedFullFundUsd(undefined); setPaymentConfirmOverpaymentHandling('change_given'); }}
             >
               <div className="text-sm font-semibold">
                 {selectedConfirmPaymentReport.isRetention ? 'Registrar devolución' : 'Devolver ahora'}
@@ -21793,7 +21809,7 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                     ? 'border-orange-400 bg-[#1A1208] text-[#F5F5F7]'
                     : 'border-[#242433] bg-[#121218] text-[#B7B7C2]',
                 ].join(' ')}
-                onClick={() => setPaymentConfirmOverpaymentHandling('close_difference')}
+                onClick={() => { setExpectedFullFundUsd(undefined); setPaymentConfirmOverpaymentHandling('close_difference'); }}
               >
                 <div className="text-sm font-semibold">Cerrar diferencia</div>
                 <div className="mt-1 text-[11px]">Se absorbe a favor de la empresa y queda auditado.</div>
