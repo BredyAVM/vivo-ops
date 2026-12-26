@@ -63,6 +63,142 @@ export async function checkSettledPayment({db,t,read,makeOrder,actor}) {
     await unchanged();
   });
   await db.exec(read('supabase/migrations/20261226213812_settled_payment_fund.sql'));
+  const { buildPaymentConfirmationCommand, reviewFullPayment, reviewedPaymentFields } =
+    await import('../../../src/lib/domain/payment-confirmation-command.ts');
+  const wrapper=read('supabase/migrations/20260911143717_master_payment_atomic_v1.sql');
+  await db.exec(wrapper.slice(wrapper.indexOf('create function public.confirm_payment_report_atomic_v1'),wrapper.indexOf('comment on function app_private.confirm_payment_report_atomic_v1')));
+  await db.exec(`
+    create table delivery_settlement_entries(settlement_id bigint,money_movement_id bigint,entry_type text);
+    create table order_balance_adjustments_v1(order_id bigint,kind text,amount_usd numeric,supporting_movement_ids bigint[]);
+    create or replace function public.has_role(text) returns boolean language sql security definer as $$
+  select exists (
+    select 1
+    from public.user_roles ur
+    where ur.user_id = (select auth.uid())
+      and ur.role::text = $1
+  );
+$$;
+    create or replace function public.is_master_or_admin() returns boolean language sql as $$
+  select case
+    when (select auth.uid()) is not null then exists (
+      select 1
+      from public.user_roles ur
+      where ur.user_id = (select auth.uid())
+        and ur.role in ('master', 'admin')
+    )
+    else current_user in ('postgres', 'supabase_admin')
+  end;
+$$;
+    grant select on public.user_roles to authenticated;
+  `);
+  await db.exec(read('supabase/migrations/20261030194122_delivery_change_snapshot_debt.sql'));
+  const startRead=adjust.indexOf("  d:=pg_get_functiondef('public.get_order_financial_state(");
+  await db.exec("do $$ declare d text; anchor text; replacement text; final_sql text; start_at integer; end_at integer; begin "+adjust.slice(startRead,from)+" end $$");
+
+  // The reversal uses the real payment group. This test has no transfers,
+  // settlements, commission payments or administrative price adjustments.
+  const voidSql=read('supabase/migrations/20260911150021_financial_void_atomic_v1.sql');
+  await db.exec(voidSql.slice(voidSql.indexOf('create table public.financial_void_operations'),voidSql.indexOf('create function app_private.void_financial_movement_v1')));
+  await db.exec(`
+    create domain public.movement_type as text;
+    alter table money_movements add column reviewed_at timestamptz,add column reviewed_by_user_id uuid;
+    create table commission_payment_operations(payment_movement_id bigint,fee_movement_id bigint);
+    create table order_change_obligations(command_idempotency_key uuid);
+    create table order_admin_adjustments(id bigint,payload jsonb);
+    create function app_private.void_money_transfer_v1(bigint,uuid,text) returns jsonb language sql as $$select null::jsonb$$;
+  `);
+  await db.exec(payouts.slice(payouts.indexOf('CREATE OR REPLACE FUNCTION app_private.void_financial_movement_v1'),payouts.lastIndexOf('commit;')));
+  const voidPatch=adjust.indexOf("  d:=pg_get_functiondef('app_private.void_financial_movement_v1");
+  await db.exec('do $$ declare d text; anchor text; begin '+adjust.slice(voidPatch,adjust.indexOf('-- New adjustments',voidPatch))+' end $$');
+  const usd=(amount)=>({moneyAccountId:2,currencyCode:'USD',amount,exchangeRateVesPerUsd:null});
+  const bs=(amount)=>({moneyAccountId:3,currencyCode:'VES',amount,exchangeRateVesPerUsd:800});
+  function command(destination,changeLines=[]) {
+    const choice=reviewFullPayment(destination,0,'VES',false,14);
+    return buildPaymentConfirmationCommand({
+      reportId:r,orderId:id,confirmedMoneyAccountId:3,confirmedCurrency:'VES',confirmedAmount:11200,
+      confirmedExchangeRateVesPerUsd:800,movementDate:input.date,reviewNotes:'Ensayo',referenceCode:input.reference,
+      counterpartyName:null,description:'Prueba',overpaymentHandling:destination,changeLines,
+      requireExactChange:true,requireExplicitHandling:true,overrideOperationDate:true,expectedChangeDebtUsd:0,
+      ...reviewedPaymentFields(choice,destination,0,14),
+    });
+  }
+  const submit=body=>run('select public.confirm_payment_report_atomic_v1($1) v',[JSON.stringify(body)]);
+  const rollback=async fn=>{
+    await db.exec('begin');
+    try { await fn(); } finally { await db.exec('rollback'); }
+    await unchanged();
+  };
+  await t.test('the deployed change path without a fund preview reproduces the original error',async()=>{
+    const original=command('change_given',[usd(14)]);
+    delete original.expectedFullChangeUsd;
+    await assert.rejects(submit(original),/saldo cambió después/);
+    await unchanged();
+  });
+  await db.exec(read('supabase/migrations/20261226223011_settled_payment_explicit_destination.sql'));
+  const posId=await run('select id v from money_movements where order_id=$1',[id]);
+  for(const [name,uid] of [['master',master],['admin',actor]]) {
+    for(const [choice,lines] of [['store_fund',[]],['change_given',[usd(14)]],['change_given',[bs(11200)]],
+      ['change_given',[usd(6),bs(6400)]]]) {
+      await t.test(name+' / '+choice+' / '+lines.map(l=>l.currencyCode).join('+')+' / retry and reversal',()=>rollback(async()=>{
+        await role(name,uid);
+        assert.deepEqual((await db.query('select role from user_roles where user_id=auth.uid()')).rows.map(x=>x.role),[name]);
+        await db.exec('set local role authenticated');
+        const body=command(choice,lines);
+        const saved=await submit(body);
+        const replay=await submit(body);
+        assert.equal(replay.replayed,true);
+        assert.equal(saved.movementId,replay.movementId);
+        await db.exec('reset role');
+        const fund=choice==='store_fund';
+        assert.equal(await balance(),fund?14:0);
+        assert.equal(Number(saved.payload.change_usd),fund?0:14);
+        assert.equal(Number(saved.payload.fund_credit_usd),fund?14:0);
+        assert.equal(Number(saved.payload.settled_by_movement_id),Number(posId));
+        assert.equal(Number(await run('select count(*) v from client_fund_movements where order_id=$1',[id])),fund?1:0);
+        assert.equal(Number(await run('select count(*) v from money_movements where order_id=$1',[id])),2+lines.length);
+        const s=await state();
+        assert.deepEqual([s.confirmed_paid_usd,s.pending_usd,s.overpaid_usd].map(Number),[14,0,0]);
+        const reverse=()=>run("select app_private.void_financial_movement_v1($1,$2,'Reversión de ensayo') v",
+          [saved.movementId,saved.movementGroupId]);
+        if(name==='master'){
+          await db.exec('savepoint denied');
+          await assert.rejects(reverse(),/Solo admin/);
+          await db.exec('rollback to denied');
+        }
+        await role('admin',actor);
+        assert.equal((await reverse()).replayed,false);
+        assert.equal((await reverse()).replayed,true);
+        assert.equal(await balance(),0);
+        assert.equal(Number(await run("select count(*) v from money_movements where order_id=$1 and status='confirmed'",[id])),1);
+        assert.equal(await run("select status v from money_movements where id=$1",[posId]),'confirmed');
+        assert.equal(Number((await state()).pending_usd),0);
+        await role(name,uid);
+        await assert.rejects(submit(body),/anulado/);
+      }));
+    }
+  }
+  await t.test('no silent fallback, mixed destinations, cent differences or unreviewed refunds',async()=>{
+    const valid=command('change_given',[usd(14)]);
+    for(const body of [
+      {...valid,handling:null,changeLines:[],expectedFullChangeUsd:undefined},
+      {...valid,expectedFullChangeUsd:undefined}, {...valid,expectedFullFundUsd:14},
+      {...valid,expectedFullChangeUsd:13}, {...valid,changeLines:[]}, {...valid,expectedChangeDebtUsd:1},
+      command('change_given',[usd(13.99)]),command('change_given',[usd(14.01)]),
+      command('change_given',[bs(11200.01)]),command('change_given',[bs(11199.99)]),
+      command('change_given',[usd(6),bs(6400.01)]),command('change_given',[usd(6),bs(6399.99)]),
+    ]) {
+      await assert.rejects(submit(body),/Elige Guardar|[Cc]ambio|destino|fondo/);
+      await unchanged();
+    }
+    await rollback(async()=>{
+      await db.query("update money_movements set status='voided' where id=$1",[posId]);
+      await assert.rejects(submit(valid),/saldo o el destino/);
+    });
+    await rollback(async()=>{
+      await submit(valid);
+      await assert.rejects(submit(command('store_fund')),/otros datos/);
+    });
+  });
   await unchanged();
   await t.test('no implicit choice, changed terms, stale preview, wrong role or manual override',async()=>{
     for(const bad of [{expectedFullFundUsd:undefined},{expectedFullFundUsd:13},{handling:null},

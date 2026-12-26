@@ -1,4 +1,5 @@
 ﻿'use client';
+import { reviewFullPayment, reviewedPaymentFields, suggestedChange, type FullPaymentChoice } from '@/lib/domain/payment-confirmation-command';
 import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
 import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
 
@@ -4979,7 +4980,7 @@ const [fundPayoutSaving, setFundPayoutSaving] = useState(false);
 const [paymentConfirmBoxOpen, setPaymentConfirmBoxOpen] = useState(false);
 const [paymentConfirmReportId, setPaymentConfirmReportId] = useState<number | null>(null);
 const [paymentConfirmReviewNotes, setPaymentConfirmReviewNotes] = useState('');
-const [expectedFullFundUsd, setExpectedFullFundUsd] = useState<number>();
+const [fullPaymentChoice, setFullPaymentChoice] = useState<FullPaymentChoice>();
 const [paymentConfirmOverpaymentHandling, setPaymentConfirmOverpaymentHandling] = useState<
   '' | 'change_given' | 'store_fund' | 'close_difference'
 >('');
@@ -7054,7 +7055,7 @@ const resetPaymentConfirmBox = () => {
   setPaymentConfirmReportId(null);
   setPaymentConfirmReviewNotes('');
   setPaymentConfirmOverpaymentHandling('');
-  setExpectedFullFundUsd(undefined);
+  setFullPaymentChoice(undefined);
   setPaymentConfirmOverpaymentNotes('');
   setPaymentConfirmChangeMoneyAccountId('');
   setPaymentConfirmChangeAmount('');
@@ -7708,9 +7709,9 @@ const handleConfirmPayment = async (o: Order, rp: PaymentReportItem) => {
     const predictedExcessUsd = Number(
       Math.max(0, rp.usdEquivalent - o.balanceUsd).toFixed(2)
     );
-    if (expectedFullFundUsd !== undefined &&
-        (paymentConfirmOverpaymentHandling !== 'store_fund' || o.balanceUsd !== 0 || predictedExcessUsd !== expectedFullFundUsd)) {
-      showToast('error', 'El saldo cambió. Actualiza la orden y revisa de nuevo el abono al fondo.');
+    const reviewed = reviewedPaymentFields(fullPaymentChoice, paymentConfirmOverpaymentHandling, o.balanceUsd, predictedExcessUsd);
+    if (reviewed.expectedFullChangeUsd !== undefined && selectedConfirmChangeLinesUsd !== predictedExcessUsd) {
+      showToast('error', 'El cambio debe coincidir con el pago completo.');
       return;
     }
     const reviewNotes = paymentConfirmReviewNotes.trim();
@@ -7796,7 +7797,7 @@ const handleConfirmPayment = async (o: Order, rp: PaymentReportItem) => {
       counterpartyName: rp.payerName ?? null,
       description: `Pago confirmado desde Master Dashboard · orden ${o.id} · reporte ${rp.id}`,
       expectedChangeDebtUsd: overpaymentHandling === 'change_given' ? selectedConfirmChangeDebtUsd : 0,
-      expectedFullFundUsd,
+      ...reviewed,
       paymentKind: isRetentionConfirmation ? 'retention' : null,
       overpaymentHandling,
       overpaymentNotes,
@@ -7880,10 +7881,8 @@ const openConfirmPaymentBox = (o: Order, rp: PaymentReportItem) => {
   setPaymentConfirmChangeExchangeRate(
     rp.exchangeRate != null && rp.exchangeRate > 0 ? String(rp.exchangeRate) : ''
   );
-  const predictedChangeAmount =
-    rp.currencyCode === 'VES' && rp.exchangeRate != null && rp.exchangeRate > 0
-      ? Number((predictedExcessUsd * rp.exchangeRate).toFixed(2))
-      : predictedExcessUsd;
+  const predictedChangeAmount = Number(suggestedChange(predictedExcessUsd, rp.currencyCode,
+    activeBsRate, rp, o.balanceUsd === 0 && !rp.isRetention).amount);
   setPaymentConfirmChangeAmount(
     predictedExcessUsd > 0.005 ? String(predictedChangeAmount) : ''
   );
@@ -7897,7 +7896,7 @@ const openConfirmPaymentBox = (o: Order, rp: PaymentReportItem) => {
     },
   ]);
   setPaymentConfirmOverpaymentHandling('');
-  setExpectedFullFundUsd(undefined);
+  setFullPaymentChoice(undefined);
   setPaymentConfirmBoxOpen(true);
 };
 
@@ -21751,7 +21750,7 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
             {selectedConfirmPaymentReport.isRetention
               ? `La retención deja ${fmtUSD(selectedConfirmPaymentExcessUsd)} por encima del saldo actual de la orden.`
               : selectedOrder?.balanceUsd === 0
-                ? `Orden pagada. Verifica que sean dos cobros distintos. Guardar en fondo acredita ${fmtUSD(selectedConfirmPaymentExcessUsd)} al cliente. La devolución se hace aparte.`
+                ? `Orden pagada. Verifica los dos cobros. El fondo conserva ${fmtUSD(selectedConfirmPaymentExcessUsd)} para devolverlo después. Entregar cambio registra la salida ahora.`
                 : `El cliente está pagando ${fmtUSD(selectedConfirmPaymentExcessUsd)} de más.`}
           </div>
 
@@ -21764,9 +21763,10 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                   ? 'border-[#FEEF00] bg-[#19150A] text-[#F5F5F7]'
                   : 'border-[#242433] bg-[#121218] text-[#B7B7C2]',
               ].join(' ')}
+              aria-pressed={paymentConfirmOverpaymentHandling === 'store_fund'}
               onClick={() => {
-                setExpectedFullFundUsd(selectedOrder?.balanceUsd === 0 && !selectedConfirmPaymentReport.isRetention &&
-                  selectedConfirmPaymentReport.currencyCode === 'VES' ? selectedConfirmPaymentExcessUsd : undefined);
+                setFullPaymentChoice(reviewFullPayment('store_fund', selectedOrder.balanceUsd,
+                  selectedConfirmPaymentReport.currencyCode, Boolean(selectedConfirmPaymentReport.isRetention), selectedConfirmPaymentExcessUsd));
                 setPaymentConfirmOverpaymentHandling('store_fund');
               }}
             >
@@ -21786,10 +21786,15 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                   ? 'border-sky-400 bg-[#08151A] text-[#F5F5F7]'
                   : 'border-[#242433] bg-[#121218] text-[#B7B7C2]',
               ].join(' ')}
-              onClick={() => { setExpectedFullFundUsd(undefined); setPaymentConfirmOverpaymentHandling('change_given'); }}
+              aria-pressed={paymentConfirmOverpaymentHandling === 'change_given'}
+              onClick={() => {
+                setFullPaymentChoice(reviewFullPayment('change_given', selectedOrder.balanceUsd,
+                  selectedConfirmPaymentReport.currencyCode, Boolean(selectedConfirmPaymentReport.isRetention), selectedConfirmPaymentExcessUsd));
+                setPaymentConfirmOverpaymentHandling('change_given');
+              }}
             >
               <div className="text-sm font-semibold">
-                {selectedConfirmPaymentReport.isRetention ? 'Registrar devolución' : 'Devolver ahora'}
+                {selectedConfirmPaymentReport.isRetention ? 'Registrar devolución' : 'Entregar cambio'}
               </div>
               <div className="mt-1 text-[11px]">
                 {selectedConfirmPaymentReport.isRetention
@@ -21809,7 +21814,7 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                     ? 'border-orange-400 bg-[#1A1208] text-[#F5F5F7]'
                     : 'border-[#242433] bg-[#121218] text-[#B7B7C2]',
                 ].join(' ')}
-                onClick={() => { setExpectedFullFundUsd(undefined); setPaymentConfirmOverpaymentHandling('close_difference'); }}
+                onClick={() => { setFullPaymentChoice(undefined); setPaymentConfirmOverpaymentHandling('close_difference'); }}
               >
                 <div className="text-sm font-semibold">Cerrar diferencia</div>
                 <div className="mt-1 text-[11px]">Se absorbe a favor de la empresa y queda auditado.</div>
@@ -21845,7 +21850,9 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                 </div>
               </div>
 
-              {selectedConfirmChangeDebtUsd > 0.005 ? (
+              {fullPaymentChoice && selectedConfirmChangeLinesUsd !== selectedConfirmPaymentExcessUsd ? (
+                <div role="alert" className="text-xs text-orange-200">El cambio debe coincidir con el pago completo.</div>
+              ) : !fullPaymentChoice && selectedConfirmChangeDebtUsd > 0.005 ? (
                 <div className="rounded-md border border-orange-500/30 bg-[#1A1208] px-2 py-1.5 text-[11px] text-orange-200">
                   El cambio supera el excedente. La diferencia quedara como saldo pendiente de esta orden:{' '}
                   {fmtUSD(selectedConfirmChangeDebtUsd)}.
@@ -21896,13 +21903,8 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
                                   ? {
                                       ...item,
                                       moneyAccountId: nextId,
-                                      amount: getSuggestedAccountAmount(remainingUsd, account?.currencyCode),
-                                      exchangeRate:
-                                        account?.currencyCode === 'VES' && selectedConfirmPaymentReport?.exchangeRate
-                                          ? String(selectedConfirmPaymentReport.exchangeRate)
-                                          : account?.currencyCode === 'VES' && activeBsRate > 0
-                                            ? String(Number(activeBsRate.toFixed(2)))
-                                            : '',
+                                      ...suggestedChange(remainingUsd, account?.currencyCode, activeBsRate,
+                                        selectedConfirmPaymentReport, Boolean(fullPaymentChoice)),
                                     }
                                   : item
                               )
@@ -22008,9 +22010,11 @@ selectedOrder.balanceUsd <= ORDER_ROUNDING_SHORTFALL_CLOSE_MAX_USD ? (
           type="button"
           className="rounded-md border border-[#FEEF00] bg-[#FEEF00] px-3 py-2 text-[11px] font-semibold text-[#0B0B0D]"
           onClick={() => handleConfirmPayment(selectedOrder, selectedConfirmPaymentReport)}
-          disabled={paymentConfirmSaving}
+          disabled={paymentConfirmSaving || (fullPaymentChoice?.destination === 'change_given' &&
+            selectedConfirmChangeLinesUsd !== selectedConfirmPaymentExcessUsd)}
         >
-          {paymentConfirmSaving ? 'Confirmando...' : 'Confirmar pago'}
+          {paymentConfirmSaving ? 'Confirmando...' : fullPaymentChoice?.destination === 'change_given'
+            ? 'Confirmar pago y registrar cambio' : fullPaymentChoice ? 'Confirmar y guardar en fondo' : 'Confirmar pago'}
         </button>
       </div>
     </div>

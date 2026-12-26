@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { reviewFullPayment, reviewedPaymentFields, suggestedChange } from '../../src/lib/domain/payment-confirmation-command.ts';
 import { buildPaymentConfirmationCommand, readPaymentConfirmationReceipt, type PaymentConfirmationInput } from '../../src/lib/domain/payment-confirmation-command.ts';
 
 const input: PaymentConfirmationInput = { reportId: 8, orderId: 2, confirmedMoneyAccountId: 3,
@@ -22,6 +23,26 @@ test('full fund selection carries the reviewed amount only on explicit fund cred
   assert.throws(() => buildPaymentConfirmationCommand({ ...payment, overpaymentHandling: null }), /saldo cambió/);
   assert.throws(() => buildPaymentConfirmationCommand({ ...payment, overpaymentHandling: 'change_given' }), /saldo cambió/);
   assert.equal('expectedFullFundUsd' in buildPaymentConfirmationCommand({ ...input, overpaymentHandling: 'store_fund' }), false);
+});
+test('both explicit decisions stay bound to the reviewed full amount', () => {
+  for (const dest of ['store_fund', 'change_given'] as const) {
+    const selected = reviewFullPayment(dest, 0, 'VES', false, 14);
+    const fields = reviewedPaymentFields(selected, dest, 0, 14);
+    assert.deepEqual(fields, dest === 'store_fund' ? {expectedFullFundUsd: 14} : {expectedFullChangeUsd: 14});
+    assert.throws(() => reviewedPaymentFields(selected, null, 0, 14));
+    assert.throws(() => reviewedPaymentFields(selected, dest, 14, 0));
+    assert.throws(() => reviewedPaymentFields(selected, dest, 0, 13.99));
+    assert.throws(() => reviewedPaymentFields(selected, dest === 'store_fund' ? 'change_given' : 'store_fund', 0, 14));
+  }
+  assert.equal(reviewFullPayment('change_given', 2, 'VES', false, 14), undefined);
+  assert.equal(reviewFullPayment('change_given', 0, 'VES', true, 14), undefined);
+  assert.equal(reviewFullPayment('store_fund', 0, 'USD', false, 14), undefined);
+});
+test('suggested change uses one FX rate, preserves native cents and supports split lines', () => {
+  const report = {currencyCode:'VES', exchangeRate:800, amount:11200.01, usdEquivalent:14};
+  assert.deepEqual(suggestedChange(14,'VES',900,report,true), {amount:'11200.01', exchangeRate:'800'});
+  assert.deepEqual(suggestedChange(8,'VES',900,report,true), {amount:'6400', exchangeRate:'800'});
+  assert.deepEqual(suggestedChange(6,'USD',900,report,true), {amount:'6', exchangeRate:''});
 });
 test('legacy single-change inputs still reach the atomic command', () => {
   const command = buildPaymentConfirmationCommand({ ...input, overpaymentHandling: 'change_given',

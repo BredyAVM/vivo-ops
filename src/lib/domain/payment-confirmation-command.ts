@@ -30,15 +30,49 @@ export type PaymentConfirmationInput = {
   requireExactChange?: boolean;
   expectedChangeDebtUsd?: number;
   expectedFullFundUsd?: number;
+  expectedFullChangeUsd?: number;
 };
+
+export type FullPaymentChoice = { destination: 'store_fund' | 'change_given'; usd: number };
+
+// A second payment must keep the destination and amount the operator saw.
+export function reviewFullPayment(destination: string, balance: number, currency: string,
+  retention: boolean, usd: number): FullPaymentChoice | undefined {
+  if (balance !== 0 || currency !== 'VES' || retention || usd <= 0 ||
+      (destination !== 'store_fund' && destination !== 'change_given')) return;
+  return { destination, usd };
+}
+
+export function reviewedPaymentFields(choice: FullPaymentChoice | undefined,
+  destination: string | null | undefined, balance: number, excess: number) {
+  if (!choice) return {};
+  if (choice.destination !== destination || balance !== 0 || choice.usd !== excess ||
+      !Number.isFinite(excess) || excess <= 0) {
+    throw new Error('El saldo o el destino cambió. Actualiza la orden y revisa el pago.');
+  }
+  return choice.destination === 'store_fund'
+    ? { expectedFullFundUsd: choice.usd } : { expectedFullChangeUsd: choice.usd };
+}
+
+export function suggestedChange(usd: number, currency: string | undefined, activeRate: number,
+  report: { currencyCode: string; exchangeRate?: number | null; amount: number; usdEquivalent: number },
+  full: boolean) {
+  if (currency !== 'VES') return { amount: usd > 0 ? String(Number(usd.toFixed(2))) : '', exchangeRate: '' };
+  const rate = report.exchangeRate && report.exchangeRate > 0 ? report.exchangeRate : activeRate;
+  if (!(rate > 0)) return { amount: '', exchangeRate: '' };
+  const native = full && report.currencyCode === 'VES' && report.exchangeRate === rate && usd === report.usdEquivalent
+    ? report.amount : Number((usd * rate).toFixed(2));
+  return { amount: native > 0 ? String(native) : '', exchangeRate: String(rate) };
+}
 
 const clean = (value: string | null | undefined) => value?.trim() || null;
 
 // Keep the same payload on a network retry. Dates, rates and balances are never
 // filled from the current clock here; the transaction resolves them once.
 export function buildPaymentConfirmationCommand(input: PaymentConfirmationInput) {
-  if (input.expectedFullFundUsd !== undefined && input.overpaymentHandling !== 'store_fund') {
-    throw new Error('El saldo cambió. Actualiza la orden y revisa de nuevo el abono al fondo.');
+  if ((input.expectedFullFundUsd !== undefined && input.overpaymentHandling !== 'store_fund') ||
+      (input.expectedFullChangeUsd !== undefined && input.overpaymentHandling !== 'change_given')) {
+    throw new Error('El saldo cambió. Actualiza la orden y revisa el destino del pago.');
   }
   const currency = input.confirmedCurrency.trim().toUpperCase();
   const changeLines = input.changeLines?.length
@@ -62,6 +96,7 @@ export function buildPaymentConfirmationCommand(input: PaymentConfirmationInput)
     requireExactChange: input.requireExactChange === true,
     ...(input.expectedChangeDebtUsd === undefined ? {} : { expectedChangeDebtUsd: input.expectedChangeDebtUsd }),
     ...(input.expectedFullFundUsd === undefined ? {} : { expectedFullFundUsd: input.expectedFullFundUsd }),
+    ...(input.expectedFullChangeUsd === undefined ? {} : { expectedFullChangeUsd: input.expectedFullChangeUsd }),
     changeLines: changeLines.map(line => {
       const code = line.currencyCode.trim().toUpperCase();
       return { accountId: line.moneyAccountId, currency: code, amount: line.amount,

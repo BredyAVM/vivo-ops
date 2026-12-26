@@ -1,4 +1,5 @@
 "use client";
+import { reviewFullPayment, reviewedPaymentFields, suggestedChange, type FullPaymentChoice } from "@/lib/domain/payment-confirmation-command";
 import { salesChannelLabel } from "@/lib/clients/commercial-classification";
 import { copyLiveOrderWhatsApp } from '@/lib/orders/copy-live-whatsapp';
 
@@ -300,7 +301,7 @@ type DirectActionPayload = {
   payrollAmountUsd?: number;
   paidHandling?: "store_fund" | "refund" | null;
   overpaymentHandling?: "change_given" | "store_fund" | "close_difference" | null;
-  expectedFullFundUsd?: number;
+  fullPaymentChoice?: FullPaymentChoice;
   overpaymentNotes?: string | null;
   moneyLines?: MoneyLinePayload[];
   requestId?: string;
@@ -335,7 +336,7 @@ type PaymentConfirmationDraft = {
   movementDate: string;
   reviewNotes: string;
   overpaymentHandling: "" | "change_given" | "store_fund" | "close_difference";
-  expectedFullFundUsd?: number;
+  fullPaymentChoice?: FullPaymentChoice;
   overpaymentNotes: string;
   changeLines: MoneyLineDraft[];
 };
@@ -1658,7 +1659,7 @@ function OrderDetailPanel({
       return {
         ...draft,
         accountKey: nextAccountKey,
-        expectedFullFundUsd: undefined,
+        fullPaymentChoice: undefined,
         amount: getSuggestedNativeAmountFromUsd(amountUsd, nextAccount, activeRate, order),
         exchangeRate,
         overpaymentHandling: "",
@@ -1677,7 +1678,7 @@ function OrderDetailPanel({
         ? {
             ...draft,
             ...patch,
-            ...(resetOverpayment ? { overpaymentHandling: "" as const, expectedFullFundUsd: undefined, changeLines: [] } : {}),
+            ...(resetOverpayment ? { overpaymentHandling: "" as const, fullPaymentChoice: undefined, changeLines: [] } : {}),
           }
         : draft
     );
@@ -1704,15 +1705,18 @@ function OrderDetailPanel({
       if (!draft || draft.reportId !== report.id) return draft;
       const account = moneyAccountByKey.get(draft.accountKey) ?? null;
       const excessUsd = getConfirmationExcessUsd(draft, account);
+      if (handling === draft.overpaymentHandling) return draft;
+      const fullPaymentChoice = reviewFullPayment(handling, order.balanceUsd, account?.currencyCode ?? "",
+        Boolean(report.isRetention), excessUsd);
+      const changeLines = handling === "change_given"
+        ? [{ ...newMoneyLineDraft(defaultPayoutAccount, excessUsd, activeRate, order),
+            ...(fullPaymentChoice ? suggestedChange(excessUsd, defaultPayoutAccount?.currencyCode, activeRate ?? 0, report, true) : {}) }]
+        : [];
       return {
         ...draft,
         overpaymentHandling: handling,
-        expectedFullFundUsd: handling === "store_fund" && order.balanceUsd === 0 &&
-          account?.currencyCode === "VES" && !report.isRetention ? excessUsd : undefined,
-        changeLines:
-          handling === "change_given"
-            ? [newMoneyLineDraft(defaultPayoutAccount, excessUsd, activeRate, order)]
-            : [],
+        fullPaymentChoice,
+        changeLines,
       };
     });
   }
@@ -1921,7 +1925,7 @@ function OrderDetailPanel({
       isRetention: Boolean(report.isRetention),
       paymentRateReview,
       notes: draft.reviewNotes,
-      expectedFullFundUsd: draft.expectedFullFundUsd,
+      fullPaymentChoice: draft.fullPaymentChoice,
       overpaymentHandling:
         predictedExcessUsd > 0.005 ? draft.overpaymentHandling || null : null,
       overpaymentNotes: draft.overpaymentNotes.trim() || null,
@@ -3495,8 +3499,9 @@ function OrderDetailPanel({
                             .toFixed(2)
                         )
                       : 0;
-                    const changeMatchesExcess =
-                      confirmationChangeTotalUsd >= predictedExcessUsd - 0.01;
+                    const exactReturn = confirmationDraft?.fullPaymentChoice?.destination === "change_given";
+                    const changeMatchesExcess = exactReturn ? confirmationChangeTotalUsd === predictedExcessUsd
+                      : confirmationChangeTotalUsd >= predictedExcessUsd - 0.01;
                     const confirmationAmount = confirmationDraft ? parseDecimal(confirmationDraft.amount) : 0;
                     const confirmationRate = confirmationDraft ? parseDecimal(confirmationDraft.exchangeRate) : 0;
                     const requiresRateRead = report.currencyCode === 'VES';
@@ -3679,7 +3684,7 @@ function OrderDetailPanel({
                                 {order.balanceUsd === 0 && !report.isRetention && (
                                   <p className="mt-2 text-xs">
                                     La orden ya está pagada. Verifica que sean dos cobros distintos.
-                                    Guardar en fondo acredita el pago completo al cliente. La devolución se hace aparte.
+                                    El fondo conserva el importe para devolverlo después. Entregar cambio registra la salida ahora.
                                   </p>
                                 )}
                                 <div className="mt-2 flex flex-wrap gap-2">
@@ -3693,6 +3698,7 @@ function OrderDetailPanel({
                                     type="button"
                                     disabled={busy}
                                     onClick={() => handlePaymentOverpaymentChange(report, "store_fund")}
+                                    aria-pressed={confirmationDraft.overpaymentHandling === "store_fund"}
                                   >
                                     Guardar en fondo
                                   </button>
@@ -3706,6 +3712,7 @@ function OrderDetailPanel({
                                     type="button"
                                     disabled={busy || !defaultPayoutAccount}
                                     onClick={() => handlePaymentOverpaymentChange(report, "change_given")}
+                                    aria-pressed={confirmationDraft.overpaymentHandling === "change_given"}
                                   >
                                     Entregar cambio
                                   </button>
@@ -3739,7 +3746,11 @@ function OrderDetailPanel({
                                               onChange={(event) =>
                                                 updatePaymentChangeLine(
                                                   line.localId,
-                                                  recalculateLineForAccount(line, event.target.value)
+                                                  exactReturn ? {
+                                                    accountKey: event.target.value,
+                                                    ...suggestedChange(getMoneyLineUsd(line, account), moneyAccountByKey.get(event.target.value)?.currencyCode,
+                                                      activeRate ?? 0, report, true),
+                                                  } : recalculateLineForAccount(line, event.target.value)
                                                 )
                                               }
                                             >
@@ -3816,7 +3827,8 @@ function OrderDetailPanel({
                                       </button>
                                       <span className={changeMatchesExcess ? "text-[11px] text-emerald-300" : "text-[11px] text-red-200"}>
                                         Cambio {formatMasterOrderUSD(confirmationChangeTotalUsd)} / {formatMasterOrderUSD(predictedExcessUsd)}
-                                        {confirmationChangeTotalUsd > predictedExcessUsd ? ` · Diferencia por cobrar ${formatMasterOrderUSD(confirmationChangeTotalUsd - predictedExcessUsd)}` : ""}
+                                        {exactReturn && !changeMatchesExcess ? " · Debe coincidir con el pago completo." :
+                                          confirmationChangeTotalUsd > predictedExcessUsd ? ` · Diferencia por cobrar ${formatMasterOrderUSD(confirmationChangeTotalUsd - predictedExcessUsd)}` : ""}
                                       </span>
                                     </div>
                                   </div>
@@ -3847,7 +3859,9 @@ function OrderDetailPanel({
                                 type="submit"
                                 disabled={busy || !confirmationFieldsValid || !overpaymentDecisionValid || !rateReviewReady}
                               >
-                                {isRunningConfirm ? "Confirmando..." : !rateReviewReady ? "Requiere revisión de tasa" : "Confirmar pago revisado"}
+                                {isRunningConfirm ? "Confirmando..." : !rateReviewReady ? "Requiere revisión de tasa" :
+                                  exactReturn ? "Confirmar pago y registrar cambio" :
+                                  confirmationDraft.fullPaymentChoice ? "Confirmar y guardar en fondo" : "Confirmar pago revisado"}
                               </button>
                             </div>
                           </form>
@@ -4639,10 +4653,7 @@ export default function OrdersWorkspaceClient({
           Number((currencyCode === "VES" ? amount / Number(exchangeRate) : amount).toFixed(2)));
         const predictedExcessUsd = Number(Math.max(0, confirmedUsd - order.balanceUsd).toFixed(2));
         const overpaymentHandling = payload.overpaymentHandling ?? null;
-        if (payload.expectedFullFundUsd !== undefined &&
-            (overpaymentHandling !== "store_fund" || order.balanceUsd !== 0 || predictedExcessUsd !== payload.expectedFullFundUsd)) {
-          throw new Error("El saldo cambió. Actualiza la orden y revisa de nuevo el abono al fondo.");
-        }
+        const reviewed = reviewedPaymentFields(payload.fullPaymentChoice, overpaymentHandling, order.balanceUsd, predictedExcessUsd);
         if (predictedExcessUsd > 0.005 && !overpaymentHandling) {
           throw new Error("Debes decidir que hacer con el excedente antes de confirmar.");
         }
@@ -4689,7 +4700,7 @@ export default function OrdersWorkspaceClient({
         }
 
         result = await confirmMasterOpsPaymentReportAction({
-          expectedFullFundUsd: payload.expectedFullFundUsd,
+          ...reviewed,
           expectedChangeDebtUsd: overpaymentHandling === "change_given"
             ? Number(Math.max(0, changeLines.reduce((sum, line) => sum + Number((line.currencyCode === "VES" ? line.amount / Number(line.exchangeRateVesPerUsd) : line.amount).toFixed(2)), 0) - predictedExcessUsd).toFixed(2))
             : 0,
