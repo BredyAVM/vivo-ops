@@ -19,5 +19,12 @@ export default async function AdminCommissionsPage({ searchParams }: {
     <p className="mt-2 text-sm text-red-100">{result.message}</p>
     <Link href="/app/commissions" prefetch={false} className="mt-3 inline-flex min-h-11 items-center text-white underline">Abrir módulo de comisiones</Link>
   </section>;
-  return <><CollectionRefresh checkedAt={result.data.asOf} /><CommissionsOverview data={result.data} filters={filters} /></>;
+  const { checkedAt, incomplete } = result.verification;
+  const notice = incomplete
+    ? 'Hay saldos sin verificar. Actualiza antes de revisar el pendiente.'
+    : !checkedAt ? 'Sin cobros que verificar en esta consulta.' : undefined;
+  return <>
+    <CollectionRefresh checkedAt={checkedAt} notice={notice} />
+    <CommissionsOverview data={result.data} filters={filters} />
+  </>;
 }

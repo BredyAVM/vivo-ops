@@ -209,7 +209,7 @@ test('finance isolates one unverified collection and marks aggregate totals unav
 });
 
 // Same data, different readers: the global task queue still needs every period.
-async function periodRead(viewPeriodId?: number | null, fail = false, livePaid = 10) {
+async function periodRead(viewPeriodId?: number | null, fail = false, livePaid = 10, agreement = 70) {
   const periods = Array.from({ length: 12 }, (_, i) => ({
     id: i + 1, name: 'P' + i, status: i ? 'closed' : 'open',
     date_from: new Date(now.getTime() - (i * 7 + 3) * 86400000).toISOString().slice(0, 10),
@@ -230,14 +230,14 @@ async function periodRead(viewPeriodId?: number | null, fail = false, livePaid =
     batches.push(ids);
     if (fail) return { error: { code: '57014', message: 'timeout' }, data: null };
     return { error: null, data: ids.map(closureId => ({
-      closureId, supported: true, checkedAt: now.toISOString(), agreedPayableUsd: 70,
+      closureId, supported: true, checkedAt: new Date(now.getTime() + (11 - closureId) * 1000).toISOString(), agreedPayableUsd: closureId === 1 ? agreement : 70,
       paidUsd: closureId === 1 ? livePaid : 0, customerDebtUsd: 15, carriedCommissionUsd: 0,
       priorAdvisorDebtUsd: 0, creditUsd: 90, payableUsd: 75, pendingUsd: closureId === 1 ? 75 - livePaid : 75,
       retainedUsd: 15, remainingCreditUsd: 0, advisorDebtUsd: 0, overpaidUsd: 0, orders: [],
     })) };
   } } });
   assert.equal(result.status, 'ready');
-  return { data: result.data, batches };
+  return { data: result.data, batches, verification: result.verification };
 }
 
 test('period page verifies 10 closures instead of 120 without changing reconciliation or summaries', async () => {
@@ -273,4 +273,23 @@ test('a payment that changed between reads invalidates only its pending amount a
   assert.ok(row.issues.some(issue => issue.includes('abonos no coinciden')));
   assert.equal(scoped.data.rows.find(r => r.id === 2)!.pendingUsd, 75);
   assert.equal(commissionPeriodView(scoped.data, filters).summary.pendingUsd, null);
+});
+
+test('a changed agreement cannot be mixed with a new balance even if payments are unchanged', async () => {
+  const scoped = await periodRead(1, false, 10, 70.01);
+  const row = scoped.data.rows.find(r => r.id === 1)!;
+  assert.equal(row.pendingUsd, null);
+  assert.equal(row.retainedUsd, null);
+  assert.equal(scoped.data.rows.find(r => r.id === 2)!.pendingUsd, 75);
+  assert.equal(commissionPeriodView(scoped.data, filters).summary.pendingUsd, null);
+  assert.deepEqual(scoped.verification, { incomplete: true });
+});
+
+test('verification uses oldest live timestamp, not overview time, and fails closed', async () => {
+  assert.deepEqual((await periodRead(1)).verification, {
+    incomplete: false, checkedAt: new Date(now.getTime() + 1000).toISOString(),
+  });
+  assert.deepEqual((await periodRead(null, true)).verification, { incomplete: true });
+  assert.deepEqual((await periodRead(1, false, 20)).verification, { incomplete: true });
+  assert.deepEqual((await periodRead(999)).verification, { incomplete: false });
 });
