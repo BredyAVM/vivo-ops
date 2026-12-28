@@ -332,7 +332,9 @@ function FilterBoundary({ value, onChange, until = false }: {
   onChange: (value: string) => void;
   until?: boolean;
 }) {
-  const exact = value.length === 10;
+  // Clearing a day must allow another exact day. Presets may supply a whole month.
+  const [startedWithDay] = useState(value.length === 10);
+  const exact = value.length === 10 || (startedWithDay && !value);
   return (
     <Field label={`${until ? 'Hasta' : 'Desde'} ${exact ? 'fecha' : 'mes'}`}>
       <input className={inputClass} type={exact ? 'date' : 'month'} value={value} onChange={(event) => onChange(event.target.value)} />

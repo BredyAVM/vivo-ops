@@ -72,6 +72,12 @@ require('node:test')('Premium and audience revision preserve filter dates throug
  assert.equal(draft.payload()[1],'2026-06-10')
  draft.controls().find(c=>c.value==='2026-06-10').onChange({target:{value:''}})
  assert.equal(draft.payload()[1],'')
+ const cleared=draft.controls().filter(c=>c.type==='date'&&(partial.includes(c.value)||!c.value))
+ assert.equal(cleared.length,6)
+ assert.equal(cleared[1].value,'')
+ cleared[1].onChange({target:{value:'2026-06-07'}})
+ assert.deepEqual(draft.payload(),partial)
+ assert.deepEqual(render(draft.payload()).payload(),partial)
  assert.deepEqual(render(partial,true).payload(),partial)
  const full=['2024-02-01','2024-02-29','2026-04-01','2026-04-30','2026-12-01','2026-12-31']
  const monthly=render(full)
