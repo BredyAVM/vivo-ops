@@ -207,3 +207,70 @@ test('finance isolates one unverified collection and marks aggregate totals unav
   assert.ok(result.data.rows[1].issues.some(issue => issue.includes('Cobranza actual no verificada')));
   assert.equal(commissionPeriodView(result.data,filters).summary.pendingUsd,null);
 });
+
+// Same data, different readers: the global task queue still needs every period.
+async function periodRead(viewPeriodId?: number | null, fail = false, livePaid = 10) {
+  const periods = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1, name: 'P' + i, status: i ? 'closed' : 'open',
+    date_from: new Date(now.getTime() - (i * 7 + 3) * 86400000).toISOString().slice(0, 10),
+    date_to: new Date(now.getTime() - (i * 7 - 3) * 86400000).toISOString().slice(0, 10),
+  }));
+  const advisors = Array.from({ length: 10 }, (_, i) => 'test-' + i);
+  const closures = periods.flatMap(p => advisors.map((advisor_user_id, i) =>
+    closure({ id: (p.id - 1) * 10 + i + 1, period_id: p.id, advisor_user_id })));
+  const data = { ...payload(closures, [payment({ amount_usd_equivalent: 10 })]), periods,
+    periodCount: periods.length, eligibleAdvisorIds: advisors,
+    definitionVersion: 'admin-finance-commissions-v2', paymentLinkBasis: 'structural_with_legacy_references',
+    linkedPayments: [{ movementId: 3, closureId: 1 }] };
+  const batches: number[][] = [];
+  const result = await loadCommissionsOverview({ asOf: now, viewPeriodId, supabase: { async rpc(name, params) {
+    if (name === 'admin_finance_commissions_read_v2') return { data, error: null };
+    assert.equal(name, 'advisor_commission_collections_v1');
+    const ids = params.p_closure_ids as number[];
+    batches.push(ids);
+    if (fail) return { error: { code: '57014', message: 'timeout' }, data: null };
+    return { error: null, data: ids.map(closureId => ({
+      closureId, supported: true, checkedAt: now.toISOString(), agreedPayableUsd: 70,
+      paidUsd: closureId === 1 ? livePaid : 0, customerDebtUsd: 15, carriedCommissionUsd: 0,
+      priorAdvisorDebtUsd: 0, creditUsd: 90, payableUsd: 75, pendingUsd: closureId === 1 ? 75 - livePaid : 75,
+      retainedUsd: 15, remainingCreditUsd: 0, advisorDebtUsd: 0, overpaidUsd: 0, orders: [],
+    })) };
+  } } });
+  assert.equal(result.status, 'ready');
+  return { data: result.data, batches };
+}
+
+test('period page verifies 10 closures instead of 120 without changing reconciliation or summaries', async () => {
+  const full = await periodRead();
+  assert.deepEqual(full.batches.map(ids => ids.length), [100, 20]);
+  for (const periodId of [null, 1, 12, 999]) {
+    const scoped = await periodRead(periodId);
+    const f = { ...filters, periodId };
+    const expected = commissionPeriodView(full.data, f);
+    assert.deepEqual(commissionPeriodView(scoped.data, f), expected);
+    assert.deepEqual(scoped.batches.flat(), expected.rows.map(row => row.id));
+    assert.deepEqual(scoped.data.periods, full.data.periods);
+    assert.equal(scoped.data.unmatchedPayments, 0);
+    assert.equal(scoped.data.rows.length, periodId === 999 ? 0 : 10);
+    if (periodId === null) assert.equal(expected.summary.pendingUsd, 740);
+  }
+});
+
+test('timeout in a single period never falls back to historical balances or retries', async () => {
+  const scoped = await periodRead(null, true);
+  assert.equal(scoped.batches.length, 1);
+  const { summary } = commissionPeriodView(scoped.data, filters);
+  assert.equal(summary.retainedUsd, null);
+  assert.equal(summary.pendingUsd, null);
+  assert.equal(summary.issues, 10);
+});
+
+test('a payment that changed between reads invalidates only its pending amount and the aggregate', async () => {
+  const scoped = await periodRead(1, false, 20);
+  const row = scoped.data.rows.find(r => r.id === 1)!;
+  assert.equal(row.referencedPaidUsd, 10);
+  assert.equal(row.pendingUsd, null);
+  assert.ok(row.issues.some(issue => issue.includes('abonos no coinciden')));
+  assert.equal(scoped.data.rows.find(r => r.id === 2)!.pendingUsd, 75);
+  assert.equal(commissionPeriodView(scoped.data, filters).summary.pendingUsd, null);
+});

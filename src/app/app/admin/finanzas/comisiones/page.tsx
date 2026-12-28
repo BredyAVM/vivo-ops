@@ -10,7 +10,10 @@ export default async function AdminCommissionsPage({ searchParams }: {
 }) {
   const ctx = await requireAdminContext();
   const filters = normalizeCommissionFilters(await searchParams);
-  const result = await loadCommissionsOverview({ supabase: ctx.supabase as unknown as CommissionsRpcClient });
+  const result = await loadCommissionsOverview({
+    supabase: ctx.supabase as unknown as CommissionsRpcClient,
+    viewPeriodId: filters.periodId,
+  });
   if (result.status === 'error') return <section className="rounded-2xl border border-red-400/20 p-5">
     <h1 className="text-lg font-semibold text-white">Comisiones no disponibles</h1>
     <p className="mt-2 text-sm text-red-100">{result.message}</p>
