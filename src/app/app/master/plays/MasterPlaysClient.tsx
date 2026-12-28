@@ -312,19 +312,32 @@ function previousMonthRange(dateKey: string) {
   return { from, to: endOfMonth(from) };
 }
 
-function monthInput(value: string | null | undefined) {
-  if (!value) return '';
-  const match = value.match(/^\d{4}-\d{2}/);
-  return match?.[0] ?? '';
+// Full calendar months keep the monthly selector. A stored partial month
+// must show its exact day and survive unrelated edits to the campaign.
+function filterInput(value: string, until: boolean) {
+  if (/^\d{4}-\d{2}$/.test(value)) return value;
+  const day = playDateInput(value);
+  if (!day) return '';
+  const month = day.slice(0, 7);
+  return day === filterDay(month, until) ? month : day;
 }
 
-function monthStart(value: string) {
-  return /^\d{4}-\d{2}$/.test(value) ? `${value}-01` : '';
+function filterDay(value: string, until: boolean) {
+  if (!/^\d{4}-\d{2}$/.test(value)) return playDateInput(value);
+  return until ? endOfMonth(value) : `${value}-01`;
 }
 
-function monthEnd(value: string) {
-  const start = monthStart(value);
-  return start ? endOfMonth(start) : '';
+function FilterBoundary({ value, onChange, until = false }: {
+  value: string;
+  onChange: (value: string) => void;
+  until?: boolean;
+}) {
+  const exact = value.length === 10;
+  return (
+    <Field label={`${until ? 'Hasta' : 'Desde'} ${exact ? 'fecha' : 'mes'}`}>
+      <input className={inputClass} type={exact ? 'date' : 'month'} value={value} onChange={(event) => onChange(event.target.value)} />
+    </Field>
+  );
 }
 
 function dateLabel(value: string | null) {
@@ -480,12 +493,12 @@ function PlayDefinitionForm({
   const [minRevenue, setMinRevenue] = useState(play ? optionalNumberString(rules.min_net_revenue_usd) || '0' : '0');
   const [minDays, setMinDays] = useState(play ? optionalNumberString(rules.min_days_since_purchase) : '');
   const [maxDays, setMaxDays] = useState(play ? optionalNumberString(rules.max_days_since_purchase) : '');
-  const [firstFrom, setFirstFrom] = useState(play ? monthInput(stringValue(rules.first_purchase_from)) : '');
-  const [firstTo, setFirstTo] = useState(play ? monthInput(stringValue(rules.first_purchase_to)) : '');
-  const [lastFrom, setLastFrom] = useState(play ? monthInput(stringValue(rules.last_purchase_from)) : '');
-  const [lastTo, setLastTo] = useState(play ? monthInput(stringValue(rules.last_purchase_to)) : '');
-  const [lastGiftFrom, setLastGiftFrom] = useState(play ? monthInput(stringValue(rules.last_gift_from)) : '');
-  const [lastGiftTo, setLastGiftTo] = useState(play ? monthInput(stringValue(rules.last_gift_to)) : '');
+  const [firstFrom, setFirstFrom] = useState(() => filterInput(stringValue(rules.first_purchase_from), false));
+  const [firstTo, setFirstTo] = useState(() => filterInput(stringValue(rules.first_purchase_to), true));
+  const [lastFrom, setLastFrom] = useState(() => filterInput(stringValue(rules.last_purchase_from), false));
+  const [lastTo, setLastTo] = useState(() => filterInput(stringValue(rules.last_purchase_to), true));
+  const [lastGiftFrom, setLastGiftFrom] = useState(() => filterInput(stringValue(rules.last_gift_from), false));
+  const [lastGiftTo, setLastGiftTo] = useState(() => filterInput(stringValue(rules.last_gift_to), true));
   const [includeNeverGifted, setIncludeNeverGifted] = useState(play ? rules.include_never_gifted !== false : true);
   const [offerRestMode, setOfferRestMode] = useState<OfferRestMode>(() => play ? readOfferRestMode(rules) : 'days');
   const [offerRestListId, setOfferRestListId] = useState(Number(rules.offer_rest_list_id ?? play?.copiedFromPlayId ?? 0));
@@ -677,12 +690,12 @@ function PlayDefinitionForm({
       minNetRevenueUsd: Number(minRevenue),
       minDaysSincePurchase: minDays === '' ? null : Number(minDays),
       maxDaysSincePurchase: maxDays === '' ? null : Number(maxDays),
-      firstPurchaseFrom: monthStart(firstFrom),
-      firstPurchaseTo: monthEnd(firstTo),
-      lastPurchaseFrom: monthStart(lastFrom),
-      lastPurchaseTo: monthEnd(lastTo),
-      lastGiftFrom: monthStart(lastGiftFrom),
-      lastGiftTo: monthEnd(lastGiftTo),
+      firstPurchaseFrom: filterDay(firstFrom, false),
+      firstPurchaseTo: filterDay(firstTo, true),
+      lastPurchaseFrom: filterDay(lastFrom, false),
+      lastPurchaseTo: filterDay(lastTo, true),
+      lastGiftFrom: filterDay(lastGiftFrom, false),
+      lastGiftTo: filterDay(lastGiftTo, true),
       includeNeverGifted,
       offerRestMode,
       offerRestListId: offerRestMode === 'previous_list' ? selectedPriorList?.id : null,
@@ -1337,12 +1350,8 @@ function PlayDefinitionForm({
                 <p className="mt-0.5 text-[9px] text-[#9B9BA7]">Filtra cuándo el cliente compró por primera vez. Es la base de clientes nuevos.</p>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Desde mes">
-                  <input className={inputClass} type="month" value={firstFrom} onChange={(event) => setFirstFrom(event.target.value)} />
-                </Field>
-                <Field label="Hasta mes">
-                  <input className={inputClass} type="month" value={firstTo} onChange={(event) => setFirstTo(event.target.value)} />
-                </Field>
+                <FilterBoundary value={firstFrom} onChange={setFirstFrom} />
+                <FilterBoundary until value={firstTo} onChange={setFirstTo} />
               </div>
             </div>
 
@@ -1352,12 +1361,8 @@ function PlayDefinitionForm({
                 <p className="mt-0.5 text-[9px] text-[#9B9BA7]">Filtra cuándo ocurrió su compra más reciente; no modifica la primera compra.</p>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Field label="Desde mes">
-                  <input className={inputClass} type="month" value={lastFrom} onChange={(event) => setLastFrom(event.target.value)} />
-                </Field>
-                <Field label="Hasta mes">
-                  <input className={inputClass} type="month" value={lastTo} onChange={(event) => setLastTo(event.target.value)} />
-                </Field>
+                <FilterBoundary value={lastFrom} onChange={setLastFrom} />
+                <FilterBoundary until value={lastTo} onChange={setLastTo} />
               </div>
             </div>
           </div>
@@ -1368,12 +1373,8 @@ function PlayDefinitionForm({
               <p className="mt-0.5 text-[9px] text-emerald-200/55">Para no repetir reconocimientos. Ejemplo: usa “hasta” con el último día anterior al período que deseas bloquear.</p>
             </div>
             <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1.2fr]">
-              <Field label="Desde mes">
-                <input className={inputClass} type="month" value={lastGiftFrom} onChange={(event) => setLastGiftFrom(event.target.value)} />
-              </Field>
-              <Field label="Hasta mes">
-                <input className={inputClass} type="month" value={lastGiftTo} onChange={(event) => setLastGiftTo(event.target.value)} />
-              </Field>
+              <FilterBoundary value={lastGiftFrom} onChange={setLastGiftFrom} />
+              <FilterBoundary until value={lastGiftTo} onChange={setLastGiftTo} />
               <label className="mt-5 flex h-9 items-center gap-2 rounded-xl border border-[#2A2A35] bg-[#0B0B0D] px-3 text-[10px] text-[#B7B7C2]">
                 <input type="checkbox" checked={includeNeverGifted} onChange={(event) => setIncludeNeverGifted(event.target.checked)} className="accent-[#FFFF00]" />
                 Incluir clientes que nunca recibieron obsequio
