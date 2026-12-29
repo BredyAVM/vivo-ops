@@ -12,6 +12,8 @@ type SearchParams = Promise<{
   draftId?: string;
   client?: string;
   playMember?: string;
+  contactRef?: string;
+  contactBrand?: string;
 }>;
 
 export default async function AdvisorNewOrderPage({
@@ -100,9 +102,26 @@ export default async function AdvisorNewOrderPage({
     }
   }
 
+  const existingOrderId = Number.isFinite(fromOrder) && fromOrder > 0 ? fromOrder : null;
+  const session = process.env.VIVO_FIRST_CONTACT === '1' && existingOrderId === null
+    ? await getAuthContext() : null;
+  const firstContactRequired = !!session?.roles.includes('advisor')
+    && (await session.supabase.rpc('advisor_contact_enabled_v1')).data === true;
+  const { contactRef, contactBrand } = params;
+  const firstContactLink = firstContactRequired && !duplicateFrom && !draftId
+    && initialClient && Number(initialClient.id) === requestedClientId
+    && typeof contactRef === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(contactRef)
+    && (contactBrand === 'vivo' || contactBrand === 'muerdeme')
+    ? { reference: contactRef, brand: contactBrand } as const
+    : null;
+
   return (
     <AdvisorOrderComposer
-      existingOrderId={Number.isFinite(fromOrder) && fromOrder > 0 ? fromOrder : null}
+      key={firstContactRequired ? JSON.stringify([initialClient?.id, draftId, duplicateFrom, firstContactLink]) : undefined}
+      firstContactRequired={firstContactRequired}
+      initialFirstContactLink={firstContactLink}
+      existingOrderId={existingOrderId}
       templateOrderId={Number.isFinite(duplicateFrom) && duplicateFrom > 0 ? duplicateFrom : null}
       initialDraft={initialDraft}
       initialClient={initialClient}

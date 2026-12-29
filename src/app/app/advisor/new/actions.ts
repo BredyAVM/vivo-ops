@@ -79,6 +79,8 @@ type AdvisorOrderHeaderInput = {
 };
 
 type CreateAdvisorOrderInput = {
+  firstContactInitiator?: 'client' | 'advisor';
+  firstContactLink?: { reference: string; brand: 'vivo' | 'muerdeme' } | null;
   requestId: string;
   draftId?: number | null;
   payload: AdvisorOrderHeaderInput['payload'];
@@ -1060,6 +1062,20 @@ export async function validateAdvisorMuerdemeItemsAction(items: Parameters<typeo
 export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
   try {
     const ctx = await requireAuthContext();
+    const who = input.firstContactInitiator;
+    const link = input.firstContactLink;
+    // With the new build staged and the database still OFF, keep the old writer.
+    // A stale form without a choice can never bypass the database guard.
+    const capture = process.env.VIVO_FIRST_CONTACT === '1'
+      && (who !== undefined || (await ctx.supabase.rpc('advisor_contact_enabled_v1')).data === true);
+    if (capture && who !== 'client' && who !== 'advisor') {
+      throw new Error('Selecciona quién inició el contacto para este pedido.');
+    }
+    if (capture && link != null && (typeof link.reference !== 'string'
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(link.reference)
+      || (link.brand !== 'vivo' && link.brand !== 'muerdeme'))) {
+      throw new Error('Revisa la conversación seleccionada en la ficha.');
+    }
     await verifyMuerdemeOrderItems(ctx.supabase, input.items);
     const requestId = String(input.requestId || '').trim();
     const payload = input.payload;
@@ -1146,7 +1162,7 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
       };
     });
 
-    const { data, error } = await ctx.supabase.rpc('advisor_create_order_atomic_v1', {
+    const orderArgs = {
       p_request_id: requestId,
       p_client_id: Math.trunc(Number(payload.client_id)),
       p_fulfillment: payload.fulfillment,
@@ -1159,7 +1175,15 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
       p_extra_fields: sanitizePlainObject(payload.extra_fields),
       p_items: itemsPayload,
       p_draft_id: draftId,
-    });
+    };
+    const { data, error } = capture
+      ? await ctx.supabase.rpc('advisor_create_order_contact_v1', {
+          ...orderArgs,
+          p_initiator: who,
+          p_contact_ref: link?.reference ?? null,
+          p_contact_brand: link?.brand ?? null,
+        })
+      : await ctx.supabase.rpc('advisor_create_order_atomic_v1', orderArgs);
 
     if (error) {
       const message = String(error.message || '').trim();

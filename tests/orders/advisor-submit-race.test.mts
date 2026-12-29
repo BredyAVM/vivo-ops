@@ -18,6 +18,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
   const created = {current: null as number | null};
   const exports: {handleSubmit?: (event: {preventDefault(): void}) => Promise<void>} = {};
   const globals = {
+    freeShipping: false, firstContactRequired: false,
     exports, catalogGiftBusyRef: {current: false}, catalogGiftChoices: [],
     savingOrderRef: lock, createdOrderIdRef: created, isEditingOrder: false,
     router: {push: (url: string) => routes.push(url)}, setSaving: (value: boolean) => saved.push(value),

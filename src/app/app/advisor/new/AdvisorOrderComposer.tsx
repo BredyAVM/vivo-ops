@@ -15,6 +15,7 @@ import ProductConfigurationDialog from '@/components/orders/ProductConfiguration
 import { productCatalogFamily } from '@/lib/orders/catalog-families';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import FirstContactQuestion, { type FirstContactLink, type Initiator } from './FirstContactQuestion';
 import { canAdvisorModifyOrder } from '@/lib/domain/order-domain';
 import { normalizeDecimalInput, parseDecimalInput } from '@/lib/number-input';
 import { getPaymentMethodLabel as getSharedPaymentMethodLabel } from '@/lib/orders/order-labels';
@@ -1479,12 +1480,16 @@ function ConfigSheet(props: {
 }
 
 export default function AdvisorOrderComposer({
+  firstContactRequired = false,
+  initialFirstContactLink = null,
   existingOrderId = null,
   templateOrderId = null,
   initialDraft = null,
   initialClient = null,
   initialCrmContext = null,
 }: {
+  firstContactRequired?: boolean;
+  initialFirstContactLink?: FirstContactLink | null;
   existingOrderId?: number | null;
   templateOrderId?: number | null;
   initialDraft?: AdvisorOrderDraftInitial | null;
@@ -1529,6 +1534,12 @@ export default function AdvisorOrderComposer({
   const [searchTerm, setSearchTerm] = useState('');
   const [clientResults, setClientResults] = useState<ClientRow[]>([]);
   const [selectedClient, setSelectedClient] = useState<ClientRow | null>(null);
+  const firstContactOption = useRef<HTMLInputElement>(null);
+  const [firstContactInitiator, setFirstContactInitiator] = useState<Initiator | null>(null);
+  const [firstContactMissing, setFirstContactMissing] = useState(false);
+  const [contactLinked, setContactLinked] = useState(Boolean(initialFirstContactLink));
+  const firstContactLink = contactLinked && selectedClient && selectedClient.id === initialClient?.id
+    ? initialFirstContactLink : null;
   const [crmContext, setCrmContext] = useState<AdvisorCrmOrderContext | null>(initialCrmContext);
   const [crmContextLoading, setCrmContextLoading] = useState(false);
   const [catalogGiftLoading, setCatalogGiftLoading] = useState(false);
@@ -2940,7 +2951,14 @@ export default function AdvisorOrderComposer({
     }
   }
 
-  function selectClient(client: ClientRow, notice?: string) {
+  function resetFirstContact() {
+    setFirstContactInitiator(null);
+    setFirstContactMissing(false);
+    setContactLinked(false);
+  }
+
+  function selectClient(client: ClientRow, notice?: string, resolvingNewClient = false) {
+    if (!resolvingNewClient && client.id !== selectedClient?.id) resetFirstContact();
     const nextNotice = notice || `Cliente listo: ${client.full_name}`;
     setSelectedClient(client);
     rememberClient(client);
@@ -2954,6 +2972,7 @@ export default function AdvisorOrderComposer({
   }
 
   function clearSelectedClient() {
+    resetFirstContact();
     crmLookupRequestRef.current += 1;
     setCrmContextLoading(false);
     setCrmContext(null);
@@ -3083,7 +3102,7 @@ export default function AdvisorOrderComposer({
 
       if (existing && existing.length > 0) {
         const current = existing[0] as ClientRow;
-        selectClient(current);
+        selectClient(current, undefined, true);
         return current.id;
       }
 
@@ -3096,7 +3115,7 @@ export default function AdvisorOrderComposer({
       if (createError) throw new Error(createError.message);
 
       const client = created as ClientRow;
-      selectClient(client, `Cliente creado: ${client.full_name}`);
+      selectClient(client, `Cliente creado: ${client.full_name}`, true);
       return client.id;
     } finally {
       creatingClientRef.current = false;
@@ -4063,6 +4082,12 @@ export default function AdvisorOrderComposer({
       router.push(`/app/advisor/orders/${createdOrderIdRef.current}`);
       return;
     }
+    if (!isEditingOrder && firstContactRequired && createReady && !firstContactInitiator) {
+      setFirstContactMissing(true);
+      firstContactOption.current?.scrollIntoView({ block: 'center' });
+      firstContactOption.current?.focus({ preventScroll: true });
+      return;
+    }
     // Lock before the first asynchronous validation, not only before the write.
     savingOrderRef.current = true;
     setSaving(true);
@@ -4364,6 +4389,10 @@ export default function AdvisorOrderComposer({
         }
         const createResult = await createAdvisorOrderAction({
           requestId: orderCreationRequestRef.current,
+          ...(firstContactRequired && firstContactInitiator ? {
+            firstContactInitiator,
+            ...(firstContactLink ? { firstContactLink } : {}),
+          } : {}),
           draftId: activeDraftId,
           payload,
           items: orderItemsInput,
@@ -4631,6 +4660,7 @@ export default function AdvisorOrderComposer({
               type="button"
               onClick={() => {
                 setIsNewClientMode((current) => !current);
+                resetFirstContact();
                 setSelectedClient(null);
                 applyClientProfile(null);
               }}
@@ -4643,10 +4673,10 @@ export default function AdvisorOrderComposer({
           {!crmContext && isNewClientMode ? (
             <div className="grid gap-3 rounded-[18px] border border-[#232632] bg-[#0F131B] px-3.5 py-3">
               <Field label="Nombre">
-                <input value={newClientName} onChange={(e) => setNewClientName(e.target.value)} className={inputClass()} placeholder="Nombre completo" />
+                <input value={newClientName} onChange={(e) => { resetFirstContact(); setNewClientName(e.target.value); }} className={inputClass()} placeholder="Nombre completo" />
               </Field>
               <Field label="Telefono">
-                <input value={newClientPhone} onChange={(e) => setNewClientPhone(e.target.value)} className={inputClass()} placeholder="0412..." />
+                <input value={newClientPhone} onChange={(e) => { resetFirstContact(); setNewClientPhone(e.target.value); }} className={inputClass()} placeholder="0412..." />
               </Field>
               <Field label="Canal">
                 <select value={newClientType} onChange={(e) => setNewClientType(e.target.value as ClientType)} className={inputClass()}>
@@ -4667,6 +4697,17 @@ export default function AdvisorOrderComposer({
                 {creatingClient ? 'Creando...' : 'Guardar cliente'}
               </button>
             </div>
+          ) : null}
+          {firstContactRequired && !isEditingOrder && (selectedClient || (isNewClientMode && newClientName.trim() && newClientPhone.trim())) ? (
+            <FirstContactQuestion
+              value={firstContactInitiator}
+              onChoose={(value) => { setFirstContactInitiator(value); setFirstContactMissing(false); }}
+              link={firstContactLink}
+              onUnlink={resetFirstContact}
+              firstOption={firstContactOption}
+              missing={firstContactMissing}
+              disabled={saving || creatingClient}
+            />
           ) : null}
         </Section>
 

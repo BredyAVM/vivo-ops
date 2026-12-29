@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { getAuthContext } from '@/lib/auth';
+import FirstContact from '@/components/first-contact/FirstContact';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
 import { afterGreeting, DEFAULT_GREETING, firstName, renderPlayMessage } from '@/lib/crm/play-message';
 import { normalizePhoneDetailed } from '@/lib/phone/normalize-phone';
@@ -525,6 +526,15 @@ export default async function AdvisorClientProfilePage({
           {selectedMemberReservation ? 'Ver pedido reservado' : 'Crear pedido'}
         </Link>
       </div>
+
+      {process.env.VIVO_FIRST_CONTACT === '1' && ctx.roles.includes('advisor')
+        && (await ctx.supabase.rpc('advisor_contact_enabled_v1')).data === true && (
+        <FirstContact
+          key={clientId}
+          clientId={clientId}
+          orderHref={selectedMemberReservation ? null : primaryOrderHref}
+        />
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <MetricCard label="Cierres" value={String(numberValue(profile.metrics.purchase_count))} detail="Compras registradas" />
