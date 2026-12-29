@@ -16,10 +16,12 @@ type AdvisorShellProps = {
   actionCount: number;
   updateCount: number;
   receivesCommissions: boolean;
+  dailyTasks?: boolean;
 };
 
 const navItems = [
   { href: '/app/advisor', label: 'Inicio' },
+  { href: '/app/advisor/tasks', label: 'Tareas' },
   { href: '/app/advisor/orders', label: 'Pedidos' },
   { href: '/app/advisor/clients', label: 'Cartera' },
   { href: '/app/advisor/plays', label: 'Jugadas' },
@@ -45,6 +47,7 @@ function resolveBackHref(pathname: string, requestedReturnTo: string | null) {
   if (pathname.startsWith('/app/advisor/orders/')) return '/app/advisor/orders';
   if (pathname.startsWith('/app/advisor/clients')) return '/app/advisor';
   if (pathname.startsWith('/app/advisor/plays')) return '/app/advisor';
+  if (pathname.startsWith('/app/advisor/tasks')) return '/app/advisor';
   if (pathname.startsWith('/app/advisor/reconocimientos')) return '/app/advisor';
   if (pathname.startsWith('/app/advisor/drafts')) return '/app/advisor';
   if (pathname.startsWith('/app/advisor/payments')) return '/app/advisor';
@@ -72,9 +75,10 @@ export default function AdvisorShell(props: AdvisorShellProps) {
     const normalized = String(fullName || '').trim();
     return normalized ? normalized.split(/\s+/)[0] || 'Asesor' : 'Asesor';
   }, [fullName]);
-  const visibleNavItems = receivesCommissions
-    ? navItems
-    : navItems.filter((item) => item.href !== '/app/advisor/commissions');
+  const visibleNavItems = navItems.filter((item) =>
+    (props.dailyTasks || item.href !== '/app/advisor/tasks') &&
+    (receivesCommissions || item.href !== '/app/advisor/commissions')
+  );
 
   return (
     <div className="advisor-app min-h-screen bg-[#090B10] text-[#F5F7FB]">
@@ -137,7 +141,11 @@ export default function AdvisorShell(props: AdvisorShellProps) {
           </div>
 
           {menuOpen ? (
-            <div className="absolute inset-x-4 top-full mt-2 rounded-[18px] border border-[#232632] bg-[#11141C] p-2 shadow-[0_16px_40px_rgba(0,0,0,0.35)]">
+            <div className="absolute inset-x-4 top-full mt-2 rounded-[18px] border border-[#232632] bg-[#11141C] p-2 shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
+              style={props.dailyTasks ? {
+                maxHeight: 'calc(100dvh - 100% - 1rem - env(safe-area-inset-bottom))',
+                overflowY: 'auto', overscrollBehavior: 'contain',
+              } : undefined}>
               <div className="grid gap-1">
                 {visibleNavItems.map((item) => {
                   const active = isActive(pathname, item.href);

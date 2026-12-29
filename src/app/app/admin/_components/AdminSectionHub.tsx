@@ -12,7 +12,7 @@ export default function AdminSectionHub({ section, actions = [] }: {
   return (
     <div className="space-y-4">
       <header><h1 className="text-lg font-semibold tracking-tight text-[#E6E6ED]">{group.label}</h1><p className="mt-1 text-xs text-[#9B9BA7]">Selecciona qué necesitas consultar u operar.</p></header>
-      {actions.length > 0 ? <nav aria-label="Acciones financieras" className="flex flex-wrap gap-2">
+      {actions.length > 0 ? <nav aria-label={section === 'business' ? 'Acciones del negocio' : 'Acciones financieras'} className="flex flex-wrap gap-2">
         {actions.map((action) => <Link key={action.href} href={action.href} prefetch={false} title={action.description} className="inline-flex min-h-11 items-center rounded-lg border border-[#FFFF00]/25 bg-[#FFFF00]/5 px-3 text-xs font-medium text-[#FFFF00] hover:bg-[#FFFF00]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFFF00]">{action.label}</Link>)}
       </nav> : null}
       <nav aria-label={`Centros de ${group.label.toLowerCase()}`} className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">

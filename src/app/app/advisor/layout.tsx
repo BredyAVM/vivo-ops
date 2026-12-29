@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
 import AdvisorShell from './AdvisorShell';
 import AdvisorPwaRegistrar from './AdvisorPwaRegistrar';
+import { dailyTasksEnabled } from '@/lib/daily-tasks/server';
 import {
   ADVISOR_TIMELINE_RECIPIENT_SELECT,
   countCommissionNotificationsByKind,
@@ -87,6 +88,7 @@ export default async function AdvisorLayout({ children }: { children: ReactNode 
       actionCount={orderNotificationCounts.unreadActions + commissionNotificationCounts.unreadActions}
       updateCount={orderNotificationCounts.unreadUpdates + commissionNotificationCounts.unreadUpdates}
       receivesCommissions={profile?.receives_commissions === true}
+      dailyTasks={dailyTasksEnabled() && ctx.roles.includes('advisor')}
     >
       <AdvisorPwaRegistrar />
       {children}
