@@ -51,10 +51,14 @@ export function inventoryRecountAttribution(count: {
 }
 
 export function inventoryCountVisibleNotes(count: { count_kind: string; notes?: string | null }) {
-  if (inventoryRecountAttribution(count)?.source !== 'system') return count.notes ?? null;
+  const visible = count.notes?.replace(
+    /^\[void_pending_v1:(\d+)\] Anulación sin aplicar · ([\d :-]+) · [0-9a-f-]{36} · /gm,
+    (_, id, date) => `Anulación sin aplicar · ${inventoryCountFolio(Number(id))} · ${date} · `,
+  );
+  if (inventoryRecountAttribution(count)?.source !== 'system') return visible ?? null;
   // The generated first line is already explained by the attribution badge.
   // Preserve any later operator/reviewer observations.
-  return count.notes?.split('\n').slice(1).join('\n').trim() || null;
+  return visible?.split('\n').slice(1).join('\n').trim() || null;
 }
 
 function formatBusinessDate(value: string) {

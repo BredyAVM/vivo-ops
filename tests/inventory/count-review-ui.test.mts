@@ -33,6 +33,13 @@ const line={id:1,inventoryItemId:1,itemName:'Mini Tequeños Crudos',unitName:'UN
  countedQuantityUnits:200,differenceQuantityUnits:-200,lineStatus:'submitted',note:null};
 const render=(overrides:Record<string,unknown>={})=>renderToStaticMarkup(createElement(exports.default!,{
  count,lines:[line],childrenCounts:[],isAdmin:false,canReview:true,returnHref:'/app/master/ops/inventory?view=counts',...overrides}));
+test('only a submitted leaf outside opening offers void with mandatory reason',()=>{
+ assert.match(render(),/Anular sin aplicar/);assert.match(render(),/motivo obligatorio/);
+ assert.match(render({isAdmin:true}),/Anular sin aplicar/);
+ for(const override of [{canReview:false},{count:{...count,status:'accepted'}},{count:{...count,status:'cancelled'}},
+  {count:{...count,countKind:'opening'}},{childrenCounts:[{id:568,status:'submitted'}]}])
+  assert.doesNotMatch(render(override),/Anular sin aplicar/);
+});
 test('review shows original reference, first report, recount and original difference together',()=>{
  const html=render();const text=html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ');
  for(const label of ['Referencia original','Primer conteo','Reconteo','Diferencia original','400 UND','-200 UND','Presentar o recontar no cambia las existencias'])assert.ok(text.includes(label),label);

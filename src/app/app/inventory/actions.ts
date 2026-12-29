@@ -1152,6 +1152,35 @@ export async function cancelInventoryOpenCountAction(input: {
   };
 }
 
+export async function voidPendingInventoryCountAction(input: { countId: number; reason: string }) {
+  const ctx = await requireMasterOrAdminContext();
+  const countId = normalizeCountId(input.countId);
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+  if (!reason || reason.length > 1000) return { error: 'Indica el motivo de la anulación (máximo 1.000 caracteres).' };
+  const { data, error } = await ctx.supabase.rpc('inventory_void_pending_count_v1', {
+    p_count_id: countId,
+    p_reason: reason,
+  });
+  if (error) {
+    const messages: Record<string, string> = {
+      P4101: 'Solo se puede anular un conteo enviado y pendiente, fuera de la apertura.',
+      P4102: 'Resuelve primero el reconteo pendiente.',
+      P4103: 'El conteo ya tiene movimientos o líneas resueltas. No se anuló.',
+      P4104: 'Revisa el vínculo con el conteo original antes de anular.',
+      '42501': 'La anulación requiere permisos de Máster o Administración.',
+    };
+    return { error: messages[error.code] ?? 'No se pudo confirmar la anulación. Actualiza el historial.' };
+  }
+  revalidateInventoryCountRoutes(countId);
+  for (const id of data?.count_ids ?? []) {
+    if (Number.isSafeInteger(id) && id !== countId) revalidatePath(`/app/inventory/counts/${id}`);
+  }
+  revalidatePath('/app/inventory/alerts');
+  revalidatePath('/app/kitchen/inventory/alerts');
+  revalidatePath('/app/inventory/reports');
+  return { error: null };
+}
+
 export async function reviewInventoryCountAction(input: {
   countId: number;
   action: 'accept' | 'request_recount';
