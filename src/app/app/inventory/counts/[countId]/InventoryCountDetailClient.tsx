@@ -8,6 +8,7 @@ import InventoryRecountAttribution from '../../InventoryRecountAttribution';
 import type { RecountAttribution } from '../../count-presentation';
 import {
   cancelInventoryOpenCountAction,
+  voidPendingInventoryCountAction,
   requestSupplementalInventoryRecountAction,
   reviewInventoryCountAction,
   submitInventoryOpenCountAction,
@@ -167,6 +168,8 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
     && !hasUnresolvedChildRecount;
   const canRequestSupplementalRecount =
     canReview && ['accepted', 'recount_requested'].includes(count.status);
+  const canVoid = canRequestInitialRecount && count.countKind !== 'opening'
+    && lines.length > 0 && submittedLineIds.length === lines.length;
   const canSelectRecountLines = canRequestInitialRecount || canRequestSupplementalRecount;
   const openChildRecount = childrenCounts.find((child) => child.status === 'open') ?? null;
 
@@ -242,6 +245,29 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
     });
   }
 
+  function handleVoid() {
+    const reason = notes.trim();
+    if (!reason) {
+      setError('Escribe el motivo de la anulación en el campo de nota.');
+      return;
+    }
+    if (!window.confirm(`¿Anular ${inventoryCountFolio(count.id)} sin aplicar sus ${lines.length} líneas?\n\nMotivo: ${reason}\n\nSe retirará de pendientes. Se conservan el historial, las aprobaciones previas y los saldos.`)) return;
+    setError(null);
+    startTransition(async () => {
+      try {
+        const result = await voidPendingInventoryCountAction({ countId: count.id, reason });
+        if (result.error) {
+          setError(result.error);
+          return;
+        }
+        router.replace(returnHref);
+        router.refresh();
+      } catch {
+        setError('No se pudo confirmar la anulación. Revisa el historial antes de reintentar.');
+      }
+    });
+  }
+
   function handleCancelOpenCount() {
     if (!window.confirm(`¿Eliminar ${inventoryCountFolio(count.id)}? Se quitará de los pendientes y no modificará las existencias.`)) {
       return;
@@ -295,7 +321,8 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="rounded-full border border-[#343444] bg-[#171720] px-3 py-1 text-sm text-[#D1D1DA]">
-            {statusLabels[count.status] ?? count.status}
+            {count.status === 'accepted' && count.notes?.includes('Anulación sin aplicar · INV-')
+              ? 'Cerrado · reconteo anulado' : statusLabels[count.status] ?? count.status}
           </span>
           <Link
             href={returnHref}
@@ -430,7 +457,7 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
                       </>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-[#A6A6B2]">{statusLabels[line.lineStatus] ?? line.lineStatus}</td>
+                  <td className="px-4 py-3 text-[#A6A6B2]">{line.lineStatus === 'superseded' ? 'Sin aplicar' : statusLabels[line.lineStatus] ?? line.lineStatus}</td>
                   <td className="max-w-xs px-4 py-3 text-[#A6A6B2]">{line.note ?? '—'}</td>
                 </tr>
               ))}
@@ -451,7 +478,7 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
       {canSubmitOpen || canCancelOpen || canRequestInitialRecount || canRequestSupplementalRecount ? (
         <div className="mt-5 rounded-2xl border border-[#242433] bg-[#111117] p-5">
           <label className="block text-sm">
-            <span className="mb-2 block text-[#A6A6B2]">Nota de esta acción (opcional)</span>
+            <span className="mb-2 block text-[#A6A6B2]">{canVoid ? 'Nota · motivo obligatorio para anular' : 'Nota de esta acción (opcional)'}</span>
             <textarea
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
@@ -469,6 +496,12 @@ export default function InventoryCountDetailClient({ count, lines, childrenCount
           ) : null}
 
           <div className="mt-4 flex flex-wrap justify-end gap-3">
+            {canVoid ? (
+              <button type="button" onClick={handleVoid} disabled={isPending}
+                className="mr-auto rounded-xl border border-red-400/40 bg-red-400/5 px-4 py-2.5 text-sm font-semibold text-red-200 disabled:opacity-40">
+                Anular sin aplicar
+              </button>
+            ) : null}
             {canCancelOpen ? (
               <button
                 type="button"

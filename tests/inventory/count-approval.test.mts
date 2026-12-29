@@ -21,6 +21,10 @@ test('physical counts remain evidence until individual approval',async t=>{
     create trigger guard_child before update of status on public.inventory_counts for each row execute function app_private.inventory_guard_unresolved_child_acceptance_v1();
     create trigger capture_submitter before update of status on public.inventory_counts for each row execute function app_private.inventory_capture_count_submitter_v1();
     create or replace function app_private.inventory_item_is_staged_draft_v1(p_inventory_item_id bigint)returns boolean language sql as $$select not is_active from public.inventory_items where id=$1$$;`);
+  await db.exec(`grant usage on schema app_private to authenticated;
+    create table public.inventory_alerts(inventory_count_id bigint,status text,alert_type text,details jsonb,
+      resolved_at timestamptz, resolved_by_user_id uuid, updated_at timestamptz);`);
+  await db.exec(readFileSync('supabase/migrations/20261229205140_inventory_void_pending_count_v1.sql','utf8'));
   const query=async <T=Record<string,unknown>,>(sql:string,args:unknown[]=[]) =>(await db.query<T>(sql,args)).rows;
   const val=async <T=unknown,>(sql:string,args:unknown[]=[]) =>(await query<{v:T}>(sql,args))[0]?.v;
   const auth=async(who=admin)=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[who]);await db.exec('set role authenticated');};
@@ -44,6 +48,69 @@ test('physical counts remain evidence until individual approval',async t=>{
   };
   const resubmit=async(id:number,pairs:number[][],op=randomUUID(),who=kitchen)=>{await auth(who);return val('select public.inventory_submit_staged_recount_v1($1,$2,$3::jsonb,null) v',[op,id,JSON.stringify(lines(pairs))]);};
   const physical=async(id:number,delta:number,type='sale_out')=>{await db.exec('reset role');await val('select app_private.inventory_apply_delta_v1($1,$2,$3,$4,\'test_physical\',null,null,null,$5,null) v',[randomUUID(),id,type,delta,admin]);await auth();};
+  const cancel=async(id:number,who=master,reason='Conteo erróneo')=>{
+    await auth(who);
+    return val<{status:string,closed_ids:number[],resolved_alerts:number}>('select inventory_void_pending_count_v1($1,$2) v',[id,reason]);
+  };
+  const status=(id:number)=>val('select status v from inventory_counts where id=$1',[id]);
+  await t.test('only active managers can void an unapplied submission, once, with a reason',async()=>{
+    const a=await item();const {inventory_count_id:id}=await submit([[a,190]]);
+    for(const user of [kitchen,advisor])await assert.rejects(()=>cancel(id,user),/Solo Máster/);
+    await assert.rejects(()=>cancel(id,master,'  '),/motivo/);
+    await assert.rejects(()=>val('select app_private.inventory_void_pending_core_v1($1,$2,$3) v',[id,'spoof',admin]),/permission denied/);
+    assert.equal((await cancel(id,admin)).status,'applied');
+    assert.equal((await cancel(id)).status,'replayed');
+    assert.equal(await status(id),'cancelled');
+    assert.equal(await val('select reviewed_by_user_id v from inventory_counts where id=$1',[id]),admin);
+    await assert.rejects(()=>accept(id),/presentado/);
+    assert.equal(await stock(a),400);
+    const next=await submit([[a,395]]);await accept(next.inventory_count_id);
+    await assert.rejects(()=>cancel(next.inventory_count_id),/presentados/);
+    assert.equal(await stock(a),395);
+  });
+  await t.test('void a supplemental recount without reversing an earlier adjustment',async()=>{
+    const a=await item();const {inventory_count_id:id}=await submit([[a,382]]);await accept(id);
+    const original=await query('select id,movement_id from inventory_count_lines where inventory_count_id=$1',[id]);
+    const child=await val<{recount_inventory_count_id:number}>('select public.inventory_request_supplemental_recount_v1($1,$2::bigint[],null) v',[id,[original[0].id]]);
+    await resubmit(child.recount_inventory_count_id,[[a,232]]);
+    await physical(a,-10);await cancel(child.recount_inventory_count_id);
+    assert.equal(await stock(a),372);assert.equal(await status(id),'accepted');
+    assert.deepEqual(await query('select id,movement_id from inventory_count_lines where inventory_count_id=$1',[id]),original);
+  });
+  await t.test('void two nested pending levels, keep accepted siblings and resolve only related alerts',async()=>{
+    const a=await item(10),b=await item(5);
+    const {inventory_count_id:id}=await submit([[a,8],[b,6]]);
+    const child=await recount(id,[a]);await resubmit(child,[[a,8]]);
+    const leaf=await recount(child,[a]);await resubmit(leaf,[[a,8]]);
+    await db.exec('reset role');
+    await db.query("insert into inventory_alerts(inventory_count_id,status,alert_type) values($1,'open','count_variance'),($2,'managed','recount_requested'),($3,'open','count_overdue'),($1,'open','other')",[leaf,child,id]);
+    const result=await cancel(leaf);assert.equal(result.resolved_alerts,3);
+    assert.deepEqual(result.closed_ids.map(Number),[leaf,child,id].map(Number));
+    assert.equal(await status(leaf),'cancelled');assert.equal(await status(child),'cancelled');
+    assert.equal(await status(id),'accepted');assert.equal(await stock(a),10);assert.equal(await stock(b),6);
+    const next=await val<{inventory_count_id:number}>('select inventory_request_count_v1($1,$2::bigint[],null,null) v',[randomUUID(),[a]]);
+    assert.equal(await status(next.inventory_count_id),'open');
+  });
+  await t.test('competing decisions are mutually exclusive in either serialized order',async()=>{
+    for(const approveFirst of [false,true]){
+      const a=await item(10);const {inventory_count_id:id}=await submit([[a,8]]);await auth(master);
+      const approve=()=>val("select inventory_review_count_v1($1,'accept',null,null) v",[id]);
+      const voidCount=()=>val("select inventory_void_pending_count_v1($1,'Prueba') v",[id]);
+      const results=await Promise.allSettled((approveFirst?[approve,voidCount]:[voidCount,approve]).map(run=>run()));
+      assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
+      assert.equal(await status(id),approveFirst?'accepted':'cancelled');
+      assert.equal(await stock(a),approveFirst?8:10);
+    }
+  });
+  await t.test('automatic beverage child must be handled first and cannot pre-approve its parent',async()=>{
+    const a=await item(24,'beverages');await auth(kitchen);
+    const c=await val<{inventory_count_id:number,recount_inventory_count_id:number}>("select public.inventory_submit_shift_count_with_recount_v1($1,$2::jsonb,null,null) v",[randomUUID(),JSON.stringify(lines([[a,23]]))]);
+    await resubmit(c.recount_inventory_count_id,[[a,22]]);
+    await assert.rejects(()=>cancel(c.inventory_count_id),/primero/);
+    await cancel(c.recount_inventory_count_id);
+    assert.equal(await status(c.inventory_count_id),'submitted');assert.equal(await stock(a),24);
+    await accept(c.inventory_count_id);assert.equal(await stock(a),23);
+  });
   await t.test('400 vs 200 remains 400 pending, repeated 200 compares against 400, approval applies once',async()=>{
     const a=await item();const c=await submit([[a,200]]);assert.equal(await stock(a),400);
     const child=await recount(c.inventory_count_id,[a]);await resubmit(child,[[a,200]]);assert.equal(await stock(a),400);
@@ -107,7 +174,10 @@ test('physical counts remain evidence until individual approval',async t=>{
   await t.test('opening requires approval, including a recount of an inactive draft',async()=>{
     const a=await item(0,'raw',false);await auth();const opening=await val<{inventory_count_id:number}>("select public.inventory_submit_count_v1($1,'opening',$2::jsonb,null,null,null) v",[randomUUID(),JSON.stringify(lines([[a,50]]))]);
     assert.equal(await stock(a),0);await assert.rejects(()=>submit([[a,20]]),/apertura/);
-    const child=await recount(opening.inventory_count_id,[a]);await resubmit(child,[[a,48]],randomUUID(),admin);await accept(child);assert.equal(await stock(a),48);
+    await assert.rejects(()=>cancel(opening.inventory_count_id),/apertura/);
+    const child=await recount(opening.inventory_count_id,[a]);await resubmit(child,[[a,48]],randomUUID(),admin);
+    await assert.rejects(()=>cancel(child),/apertura/);
+    await accept(child);assert.equal(await stock(a),48);
     const b=await item(0,'raw',false);await db.exec('reset role');await db.query('update inventory_items set is_active=false where id=$1',[b]);await auth();
     const op=randomUUID();const draft=await val<{inventory_count_id:number}>('select public.inventory_submit_draft_opening_v1($1,$2,10,null) v',[op,b]);
     assert.equal(await stock(b),0);await val('select public.inventory_submit_draft_opening_v1($1,$2,10,null) v',[op,b]);
