@@ -57,8 +57,9 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
   const [denied, setDenied] = useState<number[]>([]);
   const list = rows.map(row => {
     const state = outreachState(row);
-    if (state.blocked || (!row.restricted && !denied.includes(row.id))) return { ...row, ...state };
-    return { ...row, ...state, restricted: true, blocked: true, pending: false, propose: false,
+    if (!row.restricted && !denied.includes(row.id)) return { ...row, ...state };
+    if (state.blocked) return { ...row, ...state, due: false };
+    return { ...row, ...state, due: false, restricted: true, pending: false, propose: false,
       step: state.contacted ? state.step : 'En pausa', outcome: 'En pausa' };
   });
   type Entry = typeof list[number];
@@ -71,7 +72,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
     ['converted','Aplicadas',r => r.redeemed],
     ['contacted','Saludados',r => !r.removed && r.contacted],
     ['responded','Respondieron',r => !r.removed && r.answered],
-    ['follow_up','Seguimientos',r => !r.blocked && (r.due || r.workflow_status === 'follow_up_scheduled')],
+    ['follow_up','Seguimientos',r => !r.blocked && !r.restricted && (r.due || r.workflow_status === 'follow_up_scheduled')],
     ['no_apply','No aplica',r => r.request === 'pending' || (r.removed && r.request === 'approved')],
   ];
   const matches = filters.find(([key]) => key === view)?.[2] ?? filters[0][2];
@@ -90,6 +91,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
 
   async function record(row: Entry, action: PlayFollowUpAction, body?: string, reason?: string) {
     if (busy.current || pending || row.blocked) return;
+    if (row.restricted && (body !== undefined || ['contact','launched','later','follow_up'].includes(action))) return;
     const fail = (message: string) => setNotice({ id: row.id, message, error: true });
     if (endsAt && Date.parse(endsAt) <= Date.now()) { fail('La jugada terminó. Actualiza la lista.'); router.refresh(); return; }
     if (body !== undefined) {
@@ -162,10 +164,10 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
       {r.blocked ? <p className="rounded-xl bg-white/5 p-3 leading-5">
         {r.reserved ? 'Beneficio reservado. Se registraron el saludo, la respuesta y el lanzamiento. La entrega confirma el canje.'
           : r.redeemed ? 'Beneficio entregado. Seguimiento completado.'
-          : r.restricted ? 'Sin contacto de Jugadas. La atención habitual sigue disponible desde la ficha.'
           : r.request === 'pending' ? 'No aplica en revisión. Sigue contando hasta que se apruebe.'
           : 'Seguimiento cerrado para este cliente.'}</p> : <>
-        {!r.launched && <>
+        {r.restricted && <p className="rounded-xl bg-white/5 p-3 leading-5">Sin contacto de Jugadas. La atención habitual sigue disponible desde la ficha.</p>}
+        {!r.restricted && !r.launched && <>
           <div className="flex items-center justify-between">
             <b>{first ? '1 · Saludo' : '2 · Propuesta'}</b>
             {body !== suggested && <button className={textButton} onClick={() => setDrafts(d => ({ ...d, [key]: suggested }))}>Restaurar texto</button>}
@@ -183,7 +185,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
         </>}
         {r.contacted && <div className="flex flex-wrap items-center gap-1.5">
           <button className={button} disabled={pending || r.answered} onClick={() => record(r,'responded')}>{r.answered ? '✓ ' : ''}Respondió al saludo</button>
-          {r.launched && ([['accepted','Le interesa'],['later','Más tarde'],['not_interested','No le interesa']] as const).map(([value,label]) =>
+          {r.launched && ([['accepted','Le interesa'],['later','Más tarde'],['not_interested','No le interesa']] as const).filter(([value]) => !r.restricted || value !== 'later').map(([value,label]) =>
             <button key={value} disabled={pending || r.reaction === label} className={button + ' aria-pressed:border-emerald-500 aria-pressed:text-emerald-200'}
               aria-pressed={r.reaction === label} onClick={() => record(r,value)}>{label}</button>)}
         </div>}

@@ -23,7 +23,7 @@ create table public.clients(id bigint primary key,primary_advisor_id uuid,phone 
  advisor_assignment_updated_at timestamptz, advisor_assignment_batch_key text);
 create table public.crm_play_members(id bigint primary key,play_id bigint,client_id bigint,advisor_id_snapshot uuid,
  eligible_at timestamptz default clock_timestamp(),created_at timestamptz default clock_timestamp(),
- workflow_status text default 'pending',benefit_status text default 'available');
+ workflow_status text default 'pending',benefit_status text default 'available',decision_snapshot jsonb);
 create table public.crm_plays(id bigint primary key,status text,starts_at timestamptz,ends_at timestamptz);
 create table public.crm_play_no_apply_requests(id bigint primary key,client_id bigint,play_member_id bigint,
  requested_by_user_id uuid,reason_code text,status text,requested_at timestamptz default clock_timestamp());
@@ -64,6 +64,16 @@ export async function verify(db){
  assert.equal(await check(1,10,'muerdeme'),false)
  assert.equal(await check(1,11),false)
  assert.deepEqual(await scalar(db,'public.crm_preference_list_v1(array[10,11,20,30,10,999])'),[10,30])
+ await run(`reset role; update public.crm_play_members set workflow_status='unreachable' where id=10;
+   update public.crm_play_members set advisor_id_snapshot='${id(1)}' where id=20;${identity()}`)
+ assert.equal(await check(1,10),true)
+ assert.equal(await check(2,20),false)
+ await run(`reset role;update public.crm_play_members set decision_snapshot='{"manual_inclusion":true,"primary_advisor_id":"${id(2)}"}' where id=20;${identity()}`)
+ assert.equal(await check(2,20),true)
+ assert.equal(await profile(db,2),null)
+ await run(`reset role;update public.clients set primary_advisor_id='${id(1)}' where id=2;
+   update public.clients set primary_advisor_id='${id(2)}' where id=2;${identity()}`)
+ assert.equal(await check(2,20),false)
  assert.equal(await scalar(db,'public.crm_preference_list_v1(array_fill(10,array[251]))'),null)
  for(const stmt of ['select * from app_private.crm_campaign_choice_v1','select * from app_private.crm_campaign_proof_v1',
    'select * from app_private.crm_campaign_state_v1(1,\'vivo\',\'call\')','delete from app_private.crm_preference_switch_v1']){

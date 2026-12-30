@@ -12,7 +12,7 @@ begin
   perform c.id,c.phone,c.primary_advisor_id,c.advisor_assignment_updated_at,c.is_active,p.full_name,p.is_active,r.role
     from public.clients c join public.profiles p on p.id=c.primary_advisor_id
     join public.user_roles r on r.user_id=p.id where r.role='advisor' limit 0;
-  perform m.eligible_at,m.created_at,m.advisor_id_snapshot,m.workflow_status,m.benefit_status,
+  perform m.eligible_at,m.created_at,m.advisor_id_snapshot,m.workflow_status,m.benefit_status,m.decision_snapshot,
     j.status,j.starts_at,j.ends_at,n.id,n.reason_code,n.requested_at,n.requested_by_user_id,n.status
     from public.crm_play_members m join public.crm_plays j on j.id=m.play_id
     join public.crm_play_no_apply_requests n on n.play_member_id=m.id and n.client_id=m.client_id limit 0;
@@ -213,16 +213,22 @@ create function app_private.crm_preference_members_v1(p_client bigint,p_members 
 returns setof bigint language sql stable security invoker set search_path='' as $$
  select m.id from public.crm_play_members m
    join public.crm_plays j on j.id=m.play_id
-   join public.clients c on c.id=m.client_id and c.primary_advisor_id=m.advisor_id_snapshot
-   join public.profiles p on p.id=c.primary_advisor_id and p.is_active
+   join public.clients c on c.id=m.client_id
+   join public.profiles p on p.id=m.advisor_id_snapshot and p.is_active
    join public.user_roles r on r.user_id=p.id and r.role='advisor'
    cross join lateral app_private.crm_campaign_state_v1(c.id,p_brand,p_channel) s
    where m.id=any(p_members) and (p_client is null or c.id=p_client) and c.is_active and p.id=auth.uid()
      and p_brand='vivo' and p_channel in ('whatsapp','call','in_person') and p_purpose='campaign'
-     and j.status='active' and m.workflow_status in ('pending','contacted','follow_up_scheduled','responded','accepted')
+     and j.status='active' and m.workflow_status in ('pending','contacted','follow_up_scheduled','responded','accepted','unreachable')
      and m.benefit_status='available'
      and (j.starts_at is null or j.starts_at<=statement_timestamp())
      and (j.ends_at is null or j.ends_at>statement_timestamp())
+     -- A Master-authorized manual assignment grants this participation only.
+     -- Profile writes still require the portfolio owner. Any transfer invalidates it.
+     and (c.primary_advisor_id=m.advisor_id_snapshot or
+          (m.decision_snapshot @> '{"manual_inclusion":true}'::jsonb
+           and m.decision_snapshot ? 'primary_advisor_id'
+           and (m.decision_snapshot->>'primary_advisor_id') is not distinct from c.primary_advisor_id::text))
      and c.advisor_assignment_updated_at<=least(m.eligible_at,m.created_at)
      and s.can_play and (s.changed_at is null or s.changed_at<least(m.eligible_at,m.created_at))
      and not exists(select from public.crm_play_no_apply_requests n where n.play_member_id=m.id and n.status in ('pending','approved'))

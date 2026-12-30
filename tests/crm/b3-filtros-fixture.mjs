@@ -26,7 +26,7 @@ create trigger clients_advisor_assignment_guard_v1 before update on public.clien
   for each row execute function app_private.test_assignment();
 alter table public.crm_play_members add column id bigserial, add column advisor_id_snapshot uuid,
  add column created_at timestamptz default clock_timestamp(),add column eligible_at timestamptz default clock_timestamp(),
- add column benefit_status text default 'available';
+ add column benefit_status text default 'available',add column decision_snapshot jsonb;
 create table public.crm_play_no_apply_requests(play_member_id bigint,client_id bigint,reason_code text,requested_at timestamptz,
  requested_by_user_id uuid,status text,id bigserial);
 insert into public.crm_play_no_apply_requests values(52,12,'do_not_contact',clock_timestamp(),null,'approved');
@@ -60,7 +60,7 @@ alter table public.crm_play_members alter column workflow_status set default 'pe
  add column net_revenue_usd numeric,add column average_ticket_usd numeric,add column cadence_days numeric,
  add column cadence_window int,add column last_advisor_id uuid,add column last_advisor_name_snapshot text,
  add column last_gift_on date,add column days_since_last_purchase int,add column used_pickup boolean,add column used_delivery boolean,
- add column decision_snapshot jsonb,add column eligibility_reasons text[],add column workflow_closed_at timestamptz,
+ add column eligibility_reasons text[],add column workflow_closed_at timestamptz,
  add column last_note text,add column last_event_at timestamptz,add column contacted_at timestamptz,add column responded_at timestamptz,
  add column last_contact_at timestamptz,add column next_follow_up_at timestamptz,add column play_launched_at timestamptz,
  add column contact_attempt_count int default 0,add column last_contact_channel text;
@@ -128,6 +128,24 @@ async function verifyLegacy(t,db){
     await db.query("select crm_revise_play_audience_v1(8,'{}',true,$1,'Prueba')",[next.token]);
     assert.deepEqual(await rows('select client_id::int,benefit_status from crm_play_members where play_id=8 and client_id in(2,3,7,11,12,13)'),
       [{client_id:11,benefit_status:'reserved'}]);
+  });
+  await t.test('retirada entre confirmación y activación mantiene el reparto sin sugerir contacto',async()=>{
+    await exec("begin; update public.crm_plays set status='frozen' where id=7;");
+    try {
+      await exec("create or replace function auth.uid() returns uuid language sql as $$select '"+uid(3)+"'::uuid$$;");
+      const list=()=>first('select public.crm_preference_list_v1(array[1]::bigint[]) result');
+      const audience=()=>rows('select * from public.crm_play_members where play_id=7 order by id');
+      const original=await audience();
+      assert.deepEqual(await list(),[]);
+      await exec(choose(1,'withdraw','vivo','whatsapp'));
+      await exec("update public.crm_plays set status='active' where id=7 and status='frozen'");
+      for(const stage of ['active','paused','active']){
+        await exec("update public.crm_plays set status='"+stage+"' where id=7");
+        assert.deepEqual(await list(),[]);
+        assert.deepEqual(await audience(),original);
+      }
+      assert.deepEqual(await rows('select event_type from crm_play_member_events'),[]);
+    } finally { await exec('rollback'); }
   });
   await t.test('seguimiento real v3 distingue nueva promoción de una respuesta del cliente',async()=>{
     await exec("create or replace function auth.uid() returns uuid language sql as $$select '"+uid(3)+"'::uuid$$;");
