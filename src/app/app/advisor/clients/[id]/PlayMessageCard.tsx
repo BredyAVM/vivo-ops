@@ -1,10 +1,14 @@
 'use client';
 
 import { useMemo, useState, useTransition } from 'react';
+import { checkedOutreach, unavailable } from '@/lib/crm/preference-outreach';
+import { verifyOutreach } from './preference-actions';
 import { renderPlayMessage } from '@/lib/crm/play-message';
 import { recordClientPlayFollowUpAction } from './actions';
 
 type Props = {
+  clientId: number;
+  validatePreference: boolean;
   guidance: string | null;
   template: string;
   clientName: string;
@@ -19,6 +23,8 @@ type Props = {
 };
 
 export default function PlayMessageCard(props: Props) {
+  const [checking, setChecking] = useState(false);
+  const [restricted, setRestricted] = useState(false);
   const [copied, setCopied] = useState(false);
   const [resultMessage, setResultMessage] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const [pending, startTransition] = useTransition();
@@ -33,8 +39,24 @@ export default function PlayMessageCard(props: Props) {
     : null;
   const canUseMessage = props.isActive && !props.isCompleted;
 
+  async function check(open = false) {
+    if (!props.validatePreference) return true;
+    setChecking(true);
+    const error = await checkedOutreach(
+      () => verifyOutreach(props.clientId, props.playMemberId),
+      open && whatsappHref ? whatsappHref : undefined,
+    );
+    setChecking(false);
+    if (error) {
+      setRestricted(error === unavailable);
+      setResultMessage({ tone: 'danger', text: error });
+      return false;
+    }
+    return true;
+  }
+
   async function copyMessage() {
-    if (!canUseMessage) return;
+    if (!canUseMessage || checking || (props.validatePreference && !(await check()))) return;
     try {
       await navigator.clipboard.writeText(message);
       setCopied(true);
@@ -60,6 +82,7 @@ export default function PlayMessageCard(props: Props) {
     });
   }
 
+  if (restricted) return <p role="alert" className="text-xs text-amber-200">{unavailable}</p>;
   return (
     <div className="space-y-2.5">
       {props.guidance ? (
@@ -87,12 +110,18 @@ export default function PlayMessageCard(props: Props) {
         <button
           type="button"
           onClick={copyMessage}
-          disabled={!canUseMessage}
+          disabled={!canUseMessage || checking}
           className="inline-flex h-10 items-center justify-center rounded-[12px] border border-[#F0D000] px-3 text-xs font-semibold text-[#F7DA66] disabled:cursor-not-allowed disabled:border-[#2A3040] disabled:text-[#646D80]"
         >
           {copied ? 'Copiado ✓' : 'Copiar mensaje'}
         </button>
-        {whatsappHref && canUseMessage ? (
+        {whatsappHref && canUseMessage && props.validatePreference ? (
+          <button type="button" disabled={checking || pending}
+            onClick={async () => { if (await check(true)) recordLaunch(); }}
+            className="inline-flex h-10 items-center justify-center rounded-[12px] bg-[#1D6B42] px-3 text-xs font-semibold text-white disabled:opacity-50">
+            {checking ? 'Verificando…' : pending ? 'Registrando…' : props.isLaunched ? 'Abrir mensaje otra vez' : 'Abrir y registrar'}
+          </button>
+        ) : whatsappHref && canUseMessage ? (
           <a
             href={whatsappHref}
             target="_blank"

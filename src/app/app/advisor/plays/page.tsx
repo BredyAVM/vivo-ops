@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { allowedOutreach } from '@/lib/crm/preference-outreach';
 import { getAuthContext } from '@/lib/auth';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
 import { EmptyBlock, StatusBadge } from '../advisor-ui';
@@ -423,6 +424,11 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const latestPurchase = new Map<number, {id: number; created_at: string}>();
   for (const order of purchases.data) if (!latestPurchase.has(Number(order.client_id))) latestPurchase.set(Number(order.client_id), order);
   const coupon = readCrmCoupon(selectedPlay.rules_snapshot);
+  const checkPreferences = interactive && process.env.VIVO_CRM_PREFERENCES === '1';
+  const allowed = checkPreferences ? await allowedOutreach(allMembers.map(m => Number(m.id)), async batch => {
+    const { data, error } = await ctx.supabase.rpc('crm_preference_list_v1', { p_members: batch });
+    return error ? null : data;
+  }) : null;
   const outreach: OutreachRow[] = interactive ? allMembers
     .filter(m => isEvaluablePlayMember(m) || latestRequest(m)?.status === 'approved')
     .map(m => {
@@ -435,7 +441,8 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       const ordinaryId = ordinary && since && Date.parse(ordinary.created_at) >= Date.parse(since) ? ordinary.id : null;
       return {
         id: Number(m.id), clientId: Number(m.client_id), name: client?.full_name?.trim() || 'Cliente sin nombre',
-        phone: normalizePhoneDetailed(client?.phone ?? null).e164?.slice(1) || null,
+        restricted: checkPreferences && !allowed?.has(Number(m.id)),
+        phone: checkPreferences && !allowed?.has(Number(m.id)) ? null : normalizePhoneDetailed(client?.phone ?? null).e164?.slice(1) || null,
         contacted_at: m.contacted_at, responded_at: m.responded_at, play_launched_at: m.play_launched_at,
         benefit_status: linked?.status || m.benefit_status, workflow_status: m.workflow_status,
         next_follow_up_at: m.next_follow_up_at, purchases: numberValue(m.purchase_count),
@@ -548,7 +555,8 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
 
       {interactive && !membersResult.error ? <>
         {purchases.error && <p className="text-xs text-amber-200">No se pudieron consultar compras sin canje.</p>}
-        <PlayContactList key={String(selectedPlay.id)} rows={outreach} initialView={view} href={currentHref}
+        {checkPreferences && allowed === null && <p role="alert" className="text-xs text-amber-200">No se pudieron verificar las preferencias. Actualiza antes de contactar.</p>}
+        <PlayContactList checkPreferences={checkPreferences} key={String(selectedPlay.id)} rows={outreach} initialView={view} href={currentHref}
           greeting={selectedPlay.greeting_template} proposal={selectedPlay.message_template}
           advisor={String(ctx.user.user_metadata?.full_name || ctx.user.user_metadata?.name || 'tu asesor')}
           validity={playLastDayLabel(selectedPlay.ends_at)} endsAt={selectedPlay.ends_at} daily={selectedPlay.benefit_recurrence_mode === 'daily'} />

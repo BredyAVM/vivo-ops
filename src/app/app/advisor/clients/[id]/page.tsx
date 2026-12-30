@@ -10,6 +10,8 @@ import ClientFollowUpPanel from './ClientFollowUpPanel';
 import ClientNoApplyRequest from './ClientNoApplyRequest';
 import type { NoApplyRequest } from '@/lib/crm/no-apply';
 import PlayMessageCard from './PlayMessageCard';
+import PreferencePanel, { loadPreferenceProfile, permitsPlayMessage } from './PreferencePanel';
+import { verifyOutreach } from './preference-actions';
 import WhatsAppContactButton from './WhatsAppContactButton';
 import PlayConditionsCard from '../../plays/PlayConditionsCard';
 import { playLastDayLabel } from '@/lib/crm/play-conditions';
@@ -380,7 +382,10 @@ export default async function AdvisorClientProfilePage({
   const membershipIds = memberships
     .map((member) => numberValue(member.id))
     .filter((memberId) => memberId > 0);
-  const [eventsResult, benefitOptionsResult, benefitSelectionsResult, redemptionsResult, noApplyResult] = await Promise.all([
+  const preferencesEnabled = process.env.VIVO_CRM_PREFERENCES === '1';
+  const showPreferences = preferencesEnabled && ctx.roles.includes('advisor');
+  const [eventsResult, benefitOptionsResult, benefitSelectionsResult, redemptionsResult, noApplyResult,
+    preferenceProfile, memberEligible] = await Promise.all([
     selectedMember
       ? ctx.supabase
           .from('crm_play_member_events')
@@ -425,7 +430,10 @@ export default async function AdvisorClientProfilePage({
           .select('id,play_member_id,status,reason_code,justification,requested_at,review_note,reviewed_at')
           .eq('play_member_id', Number(selectedMember.id)).order('id', { ascending: false }).limit(1).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
+    showPreferences ? loadPreferenceProfile(clientId, ctx) : null,
+    showPreferences && selectedMember ? verifyOutreach(clientId, numberValue(selectedMember.id)) : false,
   ]);
+  const mayPropose = !preferencesEnabled || (memberEligible && permitsPlayMessage(preferenceProfile));
 
   if (eventsResult.error) console.error('Unable to load CRM follow-up events', eventsResult.error.message);
   if (benefitOptionsResult.error) console.error('Unable to load CRM play benefits', benefitOptionsResult.error.message);
@@ -501,13 +509,13 @@ export default async function AdvisorClientProfilePage({
       <div className="flex gap-2">
         {whatsappHref ? (
           <WhatsAppContactButton
-            whatsappHref={selectedMember && selectedPlay && isPlayActive && !selectedMember.contacted_at && selectedMember.benefit_status === 'available'
+            whatsappHref={!preferencesEnabled && selectedMember && selectedPlay && isPlayActive && !selectedMember.contacted_at && selectedMember.benefit_status === 'available'
               ? whatsappHref + '?text=' + encodeURIComponent(renderPlayMessage(selectedPlay.greeting_template || DEFAULT_GREETING, {
                 clientName: firstName(profile.client.full_name), advisorName, benefitLabel: '', validityLabel: playLastDayLabel(selectedPlay.ends_at),
               })) : whatsappHref}
-            playMemberId={selectedMember ? numberValue(selectedMember.id) : null}
+            playMemberId={!preferencesEnabled && selectedMember ? numberValue(selectedMember.id) : null}
             shouldRecordContact={Boolean(
-              selectedMember
+              !preferencesEnabled && selectedMember
               && isPlayActive
               && selectedMember.benefit_status === 'available'
               && !selectedMember.contacted_at
@@ -535,6 +543,8 @@ export default async function AdvisorClientProfilePage({
           orderHref={selectedMemberReservation ? null : primaryOrderHref}
         />
       )}
+
+      {showPreferences && <PreferencePanel client={clientId} profile={preferenceProfile} />}
 
       <div className="grid grid-cols-2 gap-2">
         <MetricCard label="Cierres" value={String(numberValue(profile.metrics.purchase_count))} detail="Compras registradas" />
@@ -576,9 +586,16 @@ export default async function AdvisorClientProfilePage({
               : <StatusBadge label={memberStageLabel(selectedMember)} tone={workflowTone(selectedMember.workflow_status)} />}
           >
             <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>
-            {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Saludo, respuesta y lanzamiento registrados. Falta la entrega.</p> : selectedPlay.message_template ? (
+            {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Saludo, respuesta y lanzamiento registrados. Falta la entrega.</p>
+              : !mayPropose && isPlayActive && selectedMember.benefit_status === 'available' ? (
+                <p role="status" className="mb-2 text-sm text-amber-200">
+                  Propuestas en pausa. Continúa la atención habitual y respeta los beneficios ya ofrecidos.
+                </p>
+              ) : mayPropose && selectedPlay.message_template ? (
               <div className="mb-3">
                 <PlayMessageCard
+                  clientId={clientId}
+                  validatePreference={preferencesEnabled}
                   guidance={selectedPlay.advisor_guidance}
                   template={selectedMember.contacted_at ? afterGreeting(selectedPlay.message_template) : selectedPlay.message_template}
                   clientName={firstName(profile.client.full_name)}
@@ -608,12 +625,12 @@ export default async function AdvisorClientProfilePage({
                 minimumOrderAmountUsd={selectedPlay.minimum_order_amount_usd == null ? null : numberValue(selectedPlay.minimum_order_amount_usd)}
                 isActive={isPlayActive && (selectedMember.benefit_status === 'available' || selectedPlay.benefit_recurrence_mode === 'daily')}
               />
-              {selectedMember.benefit_status !== 'redeemed' && selectedMember.next_follow_up_at ? (
+              {mayPropose && selectedMember.benefit_status !== 'redeemed' && selectedMember.next_follow_up_at ? (
                 <div className="mt-1 text-[#F7DA66]">Próximo seguimiento: {dateTimeLabel(selectedMember.next_follow_up_at)}</div>
               ) : null}
             </div>
             <div className="mt-3">
-              {!selectedMemberReservation && <ClientFollowUpPanel
+              {mayPropose && !selectedMemberReservation && <ClientFollowUpPanel
                 playMemberId={numberValue(selectedMember.id)}
                 isActive={isPlayActive && selectedMember.benefit_status === 'available'}
                 isCompleted={selectedMember.benefit_status === 'redeemed'}

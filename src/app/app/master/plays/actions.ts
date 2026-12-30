@@ -420,6 +420,7 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
   async function rpc<T>(request: Record<string, unknown>): Promise<T> {
     const {data, error} = await db.rpc('crm_play_group_draft_v1', { p_request: { ...request, actorId: ctx.user.id } });
+    if (error?.code === 'P3001') throw Error('Cambiaron las preferencias de la lista. Vuelve a probar los filtros.');
     if (error || data == null) throw Error(error?.code === '40001'
       ? 'Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.'
       : 'No se pudo verificar el borrador. Consulta la lista antes de reintentar.');

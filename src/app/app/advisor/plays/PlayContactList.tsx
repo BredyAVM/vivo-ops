@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { checkedOutreach, unavailable } from '@/lib/crm/preference-outreach';
+import { verifyOutreach } from '../clients/[id]/preference-actions';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
@@ -11,10 +13,12 @@ import ClientNoApplyRequest from '../clients/[id]/ClientNoApplyRequest';
 import { recordClientPlayFollowUpAction, type PlayFollowUpAction } from '../clients/[id]/actions';
 
 export type OutreachRow = OutreachState & {
+  restricted: boolean;
   id: number; clientId: number; name: string; phone: string | null;
   due: boolean; purchases: number; days: number | null; benefit: string;
 };
 type Props = {
+  checkPreferences: boolean;
   rows: OutreachRow[]; initialView: string; href: string;
   greeting: string | null; proposal: string | null; advisor: string; validity: string;
   daily: boolean; endsAt: string | null;
@@ -25,7 +29,7 @@ const textButton = 'min-h-8 py-1 text-[11px] text-[#B9C2D3] underline underline-
 const cols = 'grid grid-cols-[minmax(0,1fr)_68px_78px_12px] items-center gap-1 px-2 sm:grid-cols-[minmax(0,1fr)_110px_110px_16px]';
 const normalize = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
-export default function PlayContactList({ rows, initialView, href, greeting, proposal, advisor, validity, daily, endsAt }: Props) {
+export default function PlayContactList({ checkPreferences, rows, initialView, href, greeting, proposal, advisor, validity, daily, endsAt }: Props) {
   const router = useRouter();
   const [view, setView] = useState(initialView);
   const [search, setSearch] = useState('');
@@ -50,7 +54,13 @@ export default function PlayContactList({ rows, initialView, href, greeting, pro
       window.clearInterval(timer);
     };
   }, [router]);
-  const list = rows.map(row => ({ ...row, ...outreachState(row) }));
+  const [denied, setDenied] = useState<number[]>([]);
+  const list = rows.map(row => {
+    const state = outreachState(row);
+    if (state.blocked || (!row.restricted && !denied.includes(row.id))) return { ...row, ...state };
+    return { ...row, ...state, restricted: true, blocked: true, pending: false, propose: false,
+      step: state.contacted ? state.step : 'En pausa', outcome: 'Sin contacto' };
+  });
   type Entry = typeof list[number];
   const filters: Array<[string,string,(row: Entry) => boolean]> = [
     ['all','Todos',r => !r.removed],
@@ -78,14 +88,26 @@ export default function PlayContactList({ rows, initialView, href, greeting, pro
     requestAnimationFrame(() => document.getElementById('contact-' + id)?.scrollIntoView({ block: 'nearest' }));
   }
 
-  function record(row: Entry, action: PlayFollowUpAction, body?: string, reason?: string) {
+  async function record(row: Entry, action: PlayFollowUpAction, body?: string, reason?: string) {
     if (busy.current || pending || row.blocked) return;
     const fail = (message: string) => setNotice({ id: row.id, message, error: true });
     if (endsAt && Date.parse(endsAt) <= Date.now()) { fail('La jugada terminó. Actualiza la lista.'); router.refresh(); return; }
     if (body !== undefined) {
       if (!row.phone || !body.trim()) return fail('Revisa el teléfono y el mensaje.');
-      try {
-        const url = 'https://wa.me/' + row.phone + '?text=' + encodeURIComponent(body.trim());
+      const url = 'https://wa.me/' + row.phone + '?text=' + encodeURIComponent(body.trim());
+      if (checkPreferences) {
+        busy.current = true;
+        const issue = await checkedOutreach(async () => await verifyOutreach(row.clientId, row.id)
+          && (!endsAt || Date.parse(endsAt) > Date.now()), url);
+        busy.current = false;
+        if (issue) {
+          if (issue === unavailable) {
+            setDenied(ids => [...ids, row.id]);
+            router.refresh();
+          }
+          return fail(issue);
+        }
+      } else try {
         const tab = window.open('about:blank', '_blank');
         if (!tab || tab.closed) return fail('El navegador bloqueó WhatsApp. Permite las ventanas emergentes y vuelve a intentar.');
         tab.opener = null;
@@ -137,6 +159,7 @@ export default function PlayContactList({ rows, initialView, href, greeting, pro
       {r.blocked ? <p className="rounded-xl bg-white/5 p-3 leading-5">
         {r.reserved ? 'Beneficio reservado. Se registraron el saludo, la respuesta y el lanzamiento. La entrega confirma el canje.'
           : r.redeemed ? 'Beneficio entregado. Seguimiento completado.'
+          : r.restricted ? 'Sin contacto de Jugadas. La atención habitual sigue disponible desde la ficha.'
           : r.request === 'pending' ? 'No aplica en revisión. Sigue contando hasta que se apruebe.'
           : 'Seguimiento cerrado para este cliente.'}</p> : <>
         {!r.launched && <>
@@ -193,7 +216,7 @@ export default function PlayContactList({ rows, initialView, href, greeting, pro
   return <section className="space-y-2">
     <div className="flex items-center justify-between px-1 text-[11px] text-slate-300">
       <span>{list.filter(r => r.contacted && !r.removed).length} de {list.filter(r => !r.removed).length} saludados</span>
-      <button className={textButton} onClick={() => router.refresh()}>Actualizar lista ↻</button>
+      <button className={textButton} onClick={() => { if (denied.length) window.location.reload(); else router.refresh(); }}>Actualizar lista ↻</button>
     </div>
     <nav className="flex flex-wrap gap-1" aria-label="Filtrar contactos">
       {filters.map(([key,label,test]) => <button key={key} aria-pressed={key === view}
