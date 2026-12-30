@@ -61,8 +61,21 @@ export default function ContactPreference({client, assignmentUpdatedAt, lastChoi
     <div className="space-y-2" aria-busy={pending}>
       <details className="rounded-xl border border-zinc-700 px-3">
         <summary className="min-h-11 cursor-pointer py-3 font-semibold">Cambiar preferencias</summary>
-        <h3 className="text-sm font-semibold">Decisión del cliente</h3>
-        <p className="my-2 text-sm">Solo si pidió dejar de recibir promociones, indica para qué marca y por cuál canal.</p>
+        <div className="pb-3">
+          <h3 className="text-sm font-semibold">Valoración del asesor · Todas las Jugadas</h3>
+          <p className="my-2 text-sm text-zinc-300">
+            {excluded ? 'Al quitar esta valoración se podrán evaluar futuras Jugadas. Las decisiones del cliente se mantienen.'
+              : 'Úsalo solo si los incentivos no funcionan para este cliente en ninguna de las dos marcas. Ser empresa no basta. Si es solo esta Jugada, solicita «No aplica» en ella.'}
+          </p>
+          <button type="button" disabled={pending}
+            onClick={() => record({command: excluded ? 'resume' : 'exclude', brand: 'all', channel: 'all'})}
+            className="min-h-11 rounded border border-zinc-500 px-3 py-2 text-sm disabled:opacity-60">
+            {excluded ? 'Quitar exclusión de Jugadas' : 'Marcar «No responde a estímulos»'}
+          </button>
+        </div>
+        <details className="border-t border-zinc-700 pb-3">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">El cliente pidió no recibir propuestas</summary>
+        <p className="my-2 text-sm">Indica el alcance que pidió el cliente. La atención habitual y los beneficios ya ofrecidos se mantienen.</p>
         <form onSubmit={event => { event.preventDefault(); withdraw(event.currentTarget); }}>
           <fieldset disabled={pending} className="min-w-0 space-y-3">
             <div className="grid gap-2 sm:grid-cols-2">
@@ -94,17 +107,7 @@ export default function ContactPreference({client, assignmentUpdatedAt, lastChoi
             <p className="text-xs text-zinc-300">Para reanudar las promociones se necesita un nuevo permiso verificado.</p>
           </fieldset>
         </form>
-        <div className="my-3 border-t border-zinc-700 pt-3">
-          <h3 className="text-sm font-semibold">Valoración del asesor</h3>
-          <p className="my-2 text-sm text-zinc-300">
-            Afecta a todas las Jugadas de ambas marcas. Respeta las decisiones del cliente y los beneficios ya ofrecidos.
-          </p>
-          <button type="button" disabled={pending}
-            onClick={() => record({command: excluded ? 'resume' : 'exclude', brand: 'all', channel: 'all'})}
-            className="min-h-11 rounded border border-zinc-500 px-3 py-2 text-sm disabled:opacity-60">
-            {excluded ? 'Quitar exclusión de Jugadas' : 'Marcar «No responde a estímulos»'}
-          </button>
-        </div>
+        </details>
       </details>
       <p role="status" className="text-sm">{pending ? 'Verificando el cambio…' : message}</p>
       {!pending && failed && (

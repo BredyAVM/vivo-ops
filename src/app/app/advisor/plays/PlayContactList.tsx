@@ -59,7 +59,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
     const state = outreachState(row);
     if (state.blocked || (!row.restricted && !denied.includes(row.id))) return { ...row, ...state };
     return { ...row, ...state, restricted: true, blocked: true, pending: false, propose: false,
-      step: state.contacted ? state.step : 'En pausa', outcome: 'Sin contacto' };
+      step: state.contacted ? state.step : 'En pausa', outcome: 'En pausa' };
   });
   type Entry = typeof list[number];
   const filters: Array<[string,string,(row: Entry) => boolean]> = [
@@ -147,6 +147,8 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
     const next = [...ids.slice(i + 1), ...ids.slice(0, i)].find(id => candidates.has(id));
     const canRequest = !r.removed && !r.reserved && !r.redeemed && r.request !== 'pending';
     const detailHref = withAdvisorReturnTo('/app/advisor/clients/' + r.clientId + '?playMember=' + r.id, href);
+    const review = canRequest && <ClientNoApplyRequest memberId={r.id} canRequest removed={false} request={null}
+      separatePreferences={checkPreferences} preferenceHref={detailHref + '#preferencias-jugadas'} />;
     const orderHref = withAdvisorReturnTo('/app/advisor/new?client=' + r.clientId + '&playMember=' + r.id, href);
     return <div className="space-y-2 border-t border-[#303645] px-3 py-2 text-xs text-slate-300">
       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -154,6 +156,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
         {next != null && <button type="button" className="min-h-8 text-[11px] font-semibold text-[#F7DA66]" onClick={() => select(next)}>
           {stage === 'pending' ? 'Siguiente saludo' : 'Siguiente propuesta'} →</button>}
       </div>
+      {checkPreferences && review}
       {notice?.id === r.id && <p role="status" className={notice.error ? 'text-red-300' : 'text-emerald-300'}>{notice.message}</p>}
       {tokens[r.id] && !r.blocked && <button className={textButton} disabled={pending} onClick={() => record(r,'undo_outreach')}>Deshacer último registro · 10 min</button>}
       {r.blocked ? <p className="rounded-xl bg-white/5 p-3 leading-5">
@@ -209,7 +212,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
           <button className={button} disabled={pending} type="submit">Desmarcar y registrar motivo</button>
         </form>
       </details>}
-      {canRequest && <ClientNoApplyRequest memberId={r.id} canRequest removed={false} request={null} />}
+      {!checkPreferences && review}
     </div>;
   }
 

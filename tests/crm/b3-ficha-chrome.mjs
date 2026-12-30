@@ -59,9 +59,12 @@ try {
     await page.addStyleTag({content:css});
     await page.addScriptTag({content:script});
     assert.deepEqual(errors,[]);
-    const summary = page.locator('summary');
+    const summary = page.getByText('Cambiar preferencias',{exact:true});
     await summary.focus();
     await page.keyboard.press('Enter');
+    assert.equal(await page.getByRole('button',{name:/No responde a estímulos/}).count(),1);
+    assert.equal(await page.getByRole('combobox').count(),0);
+    await page.getByText('El cliente pidió no recibir propuestas',{exact:true}).click();
     const submit = page.getByRole('button',{name:'Registrar baja de promociones'});
     await submit.click();
     assert.equal(await page.evaluate(()=>window.pendingCalls.length),0);

@@ -13,7 +13,7 @@ export function compile(path, overrides={}){
  const source=readFileSync(file,'utf8');
  const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
  const module={exports:{}};
- runInNewContext(code,{module,exports:module.exports,console,Intl,Date:Clock,URLSearchParams,require:name=>{
+ runInNewContext(code,{module,exports:module.exports,process:{env:{VIVO_CRM_PREFERENCES:'0'}},console,Intl,Date:Clock,URLSearchParams,require:name=>{
   if(name in overrides)return overrides[name];
   if(name==='next/navigation')return {useRouter:()=>({refresh(){}})};
   if(name==='next/cache')return {revalidatePath(){}};

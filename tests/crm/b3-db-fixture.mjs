@@ -73,6 +73,21 @@ export async function verify(db){
    {request:'00000000-0000-0000-0000-000000000000'},
    {assignmentUpdatedAt:'2000-01-01T00:00:00Z'},{brand:'alien'},{purpose:'sales'},{command:'affirm',reference:id(99)}])
    assert.equal(await record(db,{...base,...delta}),null)
+ // A profile mismatch for one offer is not an objection to future contact.
+ await run(`reset role;
+   insert into public.crm_plays values (2,'active',now()-interval '1 day',now()+interval '1 day');
+   insert into public.crm_play_members(id,play_id,client_id,advisor_id_snapshot)
+     values(13,2,1,'${id(1)}');
+   insert into public.crm_play_no_apply_requests values(8,1,13,'${id(1)}','other','pending');
+   ${identity()}`)
+ assert.equal(await check(1,13),false)
+ assert.equal(await check(1,10),true)
+ assert.equal((await profile(db)).excluded,false)
+ assert.equal(await state('vivo','whatsapp'),'default')
+ assert.equal(await state('muerdeme','whatsapp'),'default')
+ await run('reset role')
+ const original=(await db.query('select * from public.crm_play_members where id in (10,11) order by id')).rows
+ await run(identity())
  const first=await record(db,base)
  assert.equal(first.sequence,1)
  assert.deepEqual(await record(db,base),first)
@@ -95,6 +110,18 @@ export async function verify(db){
  await run(identity(2))
  assert.equal(await state('vivo','whatsapp'),'withdrawn')
  assert.deepEqual((await profile(db)).history,[])
+ assert.equal(await check(1,10),false)
+ await run('reset role')
+ assert.deepEqual((await db.query('select * from public.crm_play_members where id in (10,11) order by id')).rows,original)
+ assert.equal(original[1].benefit_status,'reserved')
+ // Reconstruct the precise decision on a pre-existing card without leaking
+ // another advisor's history or inferring an actual WhatsApp delivery.
+ const cause=await db.query(`select e.command,e.channel,e.brand,e.seq::int as seq
+   from public.crm_play_members m join app_private.crm_campaign_choice_v1 e on e.client_id=m.client_id
+   where m.id=10 and e.recorded>=m.created_at and e.brand in ('all','vivo')
+     and e.channel in ('all','whatsapp') and e.command in ('withdraw','exclude')
+   order by e.seq limit 1`)
+ assert.deepEqual(cause.rows,[{command:'withdraw',channel:'whatsapp',brand:'vivo',seq:1}])
  await run(`reset role; update public.clients set primary_advisor_id='${id(1)}' where id=1;${identity()}`)
  assert.equal(await record(db,{...rating,lastChoice:3,request:id(103)}),null)
  const proof={...base,assignmentUpdatedAt:(await profile(db)).assignmentUpdatedAt,

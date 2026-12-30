@@ -491,6 +491,19 @@ export default async function AdvisorClientProfilePage({
     ? (redemptionsByMemberId.get(numberValue(selectedMember.id)) ?? [])
         .find((redemption) => redemption.status === 'reserved') ?? null
     : null;
+  const noApplyPanel = selectedMember && selectedPlay ? (
+    <ClientNoApplyRequest
+      separatePreferences={showPreferences}
+      key={`${selectedMember.id}-${noApplyRequest?.id ?? 'new'}-${noApplyRequest?.status ?? ''}`}
+      memberId={numberValue(selectedMember.id)}
+      removed={selectedMember.workflow_status === 'removed'}
+      request={noApplyRequest}
+      canRequest={(!showPreferences || !selectedMemberReservation) && !noApplyResult.error && selectedMember.workflow_status !== 'removed'
+        && selectedMember.benefit_status !== 'redeemed'
+        && ['active', 'paused'].includes(selectedPlay?.status ?? '')
+        && (!selectedPlay?.ends_at || new Date(selectedPlay.ends_at).getTime() > generatedAt)}
+    />
+  ) : null;
   const primaryOrderHref = selectedMemberReservation
     ? `/app/advisor/orders/${numberValue(selectedMemberReservation.order_id)}`
     : selectedMember && selectedPlay && isPlayActive && (selectedMember.benefit_status === 'available' || selectedPlay.benefit_recurrence_mode === 'daily')
@@ -586,10 +599,13 @@ export default async function AdvisorClientProfilePage({
               : <StatusBadge label={memberStageLabel(selectedMember)} tone={workflowTone(selectedMember.workflow_status)} />}
           >
             <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>
+            {showPreferences && <div className="mb-3">{noApplyPanel}</div>}
             {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Saludo, respuesta y lanzamiento registrados. Falta la entrega.</p>
               : !mayPropose && isPlayActive && selectedMember.benefit_status === 'available' ? (
                 <p role="status" className="mb-2 text-sm text-amber-200">
-                  Propuestas en pausa. Continúa la atención habitual y respeta los beneficios ya ofrecidos.
+                  Propuestas en pausa. {preferenceProfile && !permitsPlayMessage(preferenceProfile)
+                    ? 'Esta ficha tiene una restricción para Jugadas. ' : ''}
+                  Continúa la atención habitual y respeta los beneficios ya ofrecidos.
                 </p>
               ) : mayPropose && selectedPlay.message_template ? (
               <div className="mb-3">
@@ -642,16 +658,7 @@ export default async function AdvisorClientProfilePage({
               />}
             </div>
             <div className="mt-3">
-              <ClientNoApplyRequest
-                key={`${selectedMember.id}-${noApplyRequest?.id ?? 'new'}-${noApplyRequest?.status ?? ''}`}
-                memberId={numberValue(selectedMember.id)}
-                removed={selectedMember.workflow_status === 'removed'}
-                request={noApplyRequest}
-                canRequest={!noApplyResult.error && selectedMember.workflow_status !== 'removed'
-                  && selectedMember.benefit_status !== 'redeemed'
-                  && ['active', 'paused'].includes(selectedPlay?.status ?? '')
-                  && (!selectedPlay?.ends_at || new Date(selectedPlay.ends_at).getTime() > generatedAt)}
-              />
+              {!showPreferences && noApplyPanel}
             </div>
           </SectionCard>
 

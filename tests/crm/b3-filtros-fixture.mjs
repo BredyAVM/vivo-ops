@@ -191,6 +191,22 @@ export async function verify(db,t={test:async(_name,fn)=>fn()}){
       const restored=await rpc(save(fresh));
       assert.ok(restored.assignments.some(a=>a.clientId===5));
     });
+    await t.test('rechazo después del reparto y traspaso conservan la foto del grupo y el asesor de origen',async()=>{
+      const saved=await rpc(save(await rpc(preview)));
+      const assigned=saved.assignments.find(a=>a.groupId==='b');
+      assert.ok(assigned);
+      const cid=assigned.clientId;
+      const snapshot=await rpc({op:'get',id:saved.id});
+      await exec('begin');
+      try {
+        await exec(choose(cid,'withdraw','vivo','whatsapp'));
+        await exec(`update public.clients set primary_advisor_id=case when primary_advisor_id='${uid(2)}' then '${uid(3)}'::uuid else '${uid(2)}'::uuid end,
+          advisor_assignment_updated_at=clock_timestamp() where id=${cid}`);
+        assert.deepEqual(await rpc({op:'get',id:saved.id}),snapshot);
+        assert.equal(ids(await rpc(preview)).includes(cid),false);
+        assert.equal((await db.query("select state from app_private.crm_campaign_state_v1($1,'vivo','whatsapp')",[cid])).rows[0].state,'withdrawn');
+      } finally { await exec('rollback'); }
+    });
     await t.test('reasignación de ida y vuelta invalida el corte, apagar la edición protege bajas',async()=>{
       const fresh=await rpc(preview);
       await exec("update public.clients set advisor_assignment_updated_at=clock_timestamp() where id=5;"+read('docs/preferencias/disable.sql'));

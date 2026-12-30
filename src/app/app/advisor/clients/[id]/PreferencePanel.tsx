@@ -52,13 +52,13 @@ export function permitsPlayMessage(profile:Profile){
 }
 
 export default function PreferencePanel({client,profile}:{client:number;profile:Profile}){
-  if(!profile)return <p role="status" className="text-sm text-amber-200">
+  if(!profile)return <p id="preferencias-jugadas" role="status" className="text-sm text-amber-200">
     Preferencias de contacto no disponibles. Pausa las promociones y avisa a Administración. Puedes seguir atendiendo.
   </p>;
   const format=new Intl.DateTimeFormat('es-VE',{dateStyle:'short',timeStyle:'short',timeZone:'America/Caracas'});
   const {rows,history,excluded}=profile;
   const restricted=[...rows.values()].filter(s=>s==='withdrawn'||s==='review').length;
-  return <section className="space-y-3 rounded-xl border border-zinc-700 p-4">
+  return <section id="preferencias-jugadas" className="scroll-mt-20 space-y-3 rounded-xl border border-zinc-700 p-4">
     <h2 className="font-semibold">Preferencias de contacto</h2>
     {excluded&&<p className="font-semibold text-amber-200">No responde a estímulos · Fuera de todas las Jugadas. Solo atención habitual.</p>}
     {restricted>0?<p className="text-amber-200">{restricted===8&&[...rows.values()].every(v=>v==='withdrawn')
