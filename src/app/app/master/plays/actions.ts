@@ -1,6 +1,9 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { createClient } from '@supabase/supabase-js';
+import { decodeMenuEditor } from '@/lib/brands/menu-model';
+import { catalogMatches, prepareDistribution, type Brand, type GroupDraft, type GroupPlan, type GroupHeader, type Revision } from '@/lib/crm/play-group-plan';
 import { requireAdminContext, requireMasterOrAdminContext } from '@/lib/auth';
 import { allowsCrmCatalogProduct } from '@/lib/crm/play-order';
 import { isCouponCatalogProduct, readCrmCoupon, COUPON_FAMILIES, type CouponFamily } from '@/lib/crm/coupon';
@@ -396,6 +399,91 @@ async function insertPlayBenefitUpgrades(
 
   const { error } = await supabase.from('crm_play_benefit_upgrades').insert(upgrades);
   if (error) throw new Error(error.message);
+}
+
+
+// Private planning only. Never feed this object into the operational play writer.
+type GroupCommand =
+  | { op: 'list' }
+  | { op: 'get'; id: string }
+  | { op: 'preview'; input: SavePlayDraftInput; brand: Brand; revision?: Revision }
+  | { op: 'save'; revision: Revision; excluded: number[]; plan: GroupPlan | null };
+
+export async function groupDraftAction(cmd: GroupCommand): Promise<
+  { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] } | { ok: false; message: string }
+> {
+  if (process.env.VIVO_PLAY_GROUPS !== '1') return { ok: false, message: 'Los borradores de grupos están desactivados.' };
+  const ctx = await requireAdminContext();
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return { ok: false, message: 'Falta la configuración de borradores privados.' };
+  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  async function rpc<T>(request: Record<string, unknown>): Promise<T> {
+    const {data, error} = await db.rpc('crm_play_group_draft_v1', { p_request: { ...request, actorId: ctx.user.id } });
+    if (error || data == null) throw Error(error?.code === '40001'
+      ? 'Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.'
+      : 'No se pudo verificar el borrador. Consulta la lista antes de reintentar.');
+    return data as T;
+  }
+  try {
+    if (cmd.op === 'list') return { ok: true, list: await rpc<GroupHeader[]>({op:'list'}) };
+    if (cmd.op === 'get') return { ok: true, draft: await rpc<GroupDraft>({op:'get', id:cmd.id}) };
+    if (cmd.op === 'preview') {
+      const { input, brand, revision } = cmd;
+      const name = cleanText(input.name, 120);
+      if (!name || input.playId || input.kind === 'anniversary' || !['vivo','muerdeme'].includes(brand))
+        throw Error('Revisa nombre, marca y tipo. Aniversario conserva su recorrido habitual.');
+      const startsOn = dateKey(input.startsOn, 'La fecha inicial', true);
+      const endsOn = dateKey(input.endsOn, 'La fecha final', true);
+      if (startsOn > endsOn) throw Error('Revisa las fechas de la jugada.');
+      const filters = rulesFromInput(input, []);
+      if (!filters.included_advisor_ids.length) throw Error('Selecciona al menos un asesor.');
+      if (input.purchaseRequirementMode === 'minimum_order' && (!Number.isFinite(input.minimumOrderAmountUsd) || Number(input.minimumOrderAmountUsd) <= 0))
+        throw Error('Indica una compra mínima mayor que cero.');
+      if (input.plannedBudgetUsd != null && (!Number.isFinite(input.plannedBudgetUsd) || input.plannedBudgetUsd < 0))
+        throw Error('Revisa el presupuesto disponible.');
+      if (!Number.isInteger(input.evaluationWindowDays) || input.evaluationWindowDays < 7 || input.evaluationWindowDays > 365)
+        throw Error('La ventana de evaluación debe estar entre 7 y 365 días.');
+      const overlap = normalizeOverlapPolicy(input.overlapPolicy);
+      const compatible = overlap === 'exclusive' ? [] : normalizeCompatiblePlayIds(input.compatiblePlayIds, 0);
+      if (overlap !== 'exclusive' && !compatible.length) throw Error('Selecciona las jugadas compatibles.');
+      const metric = Math.max(2, Math.min(50, Math.trunc(finiteNumber(input.metricWindow, 6))));
+      const definition = { ...input, brand, name, startsOn, endsOn, filters, playId:null, benefits:[], coupon:null,
+        kind:filters.play_type, metricWindow:metric, overlapPolicy:overlap, compatiblePlayIds:compatible };
+      const draft = await rpc<GroupDraft>({op:'preview', definition, rules_snapshot:filters, starts_at:startBoundary(startsOn),
+        ends_at:endBoundary(endsOn), metric_window:metric, overlap_policy:overlap, compatible_play_ids:compatible,
+        id:revision?.id, version:revision?.version});
+      return { ok:true, draft };
+    }
+    if (cmd.op !== 'save') throw Error('Acción no disponible.');
+    const {id, version} = cmd.revision;
+    const cut = await rpc<GroupDraft>({op:'get', id});
+    if (cut.version !== version) throw Error('Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.');
+    const {original, assignments, products} = prepareDistribution(cut, cmd.excluded, cmd.plan);
+    if (cut.definition.recurrenceMode === 'daily' && cmd.plan?.groups.some(g => g.coupon || g.benefits.length > 1))
+      throw Error('La recurrencia diaria admite un solo beneficio por grupo y excluye los cupones de uso único.');
+    if (products.length) {
+      const { data: rows, error } = await ctx.supabase.from('products')
+        .select('id,name,type,extra_fields,inventory_group').in('id',products).eq('is_active',true).in('type',[...BENEFIT_PRODUCT_TYPES]);
+      if (error || !rows || rows.length !== products.length) throw Error('Verifica que todos los productos sigan disponibles.');
+      for (const row of rows) {
+        if (!allowsCrmCatalogProduct(row) || !catalogMatches(cut.definition.brand, row.extra_fields?.commercial_brand, row.inventory_group))
+          throw Error('Revisa el catálogo de la marca antes de guardar.');
+        if (cut.definition.brand === 'muerdeme' && row.extra_fields?.commercial_brand !== 'muerdeme') {
+          const ref = 'vivo:' + row.id;
+          // A shared drink uses a vivo: reference. Only a native menu item has a graph UUID.
+          const {data, error: lookupError} = await ctx.supabase.rpc('admin_muerdeme_menu_editor_v1',
+            {p_entry_id:null, p_kind:'combo', p_reference_query:String(row.name).slice(0,60)});
+          if (lookupError || !data || !decodeMenuEditor(data).lookups.some(e => e.entryId === ref && e.kind === 'drink' && !e.archived))
+            throw Error('No se pudo verificar la bebida compartida en el menú de Muérdeme.');
+        }
+      }
+    }
+    const draft = await rpc<GroupDraft>({op:'save', id, version, excluded:cmd.excluded, plan:cmd.plan, original, assignments});
+    return {ok:true,draft};
+  } catch (error) {
+    return {ok:false, message:error instanceof Error && !(error instanceof TypeError) ? error.message : 'No se pudo verificar la configuración.'};
+  }
 }
 
 export async function savePlayDraftAction(input: SavePlayDraftInput): Promise<PlayActionResult> {

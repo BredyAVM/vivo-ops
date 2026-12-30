@@ -1,4 +1,4 @@
-import { redirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { playDateInput } from '@/lib/crm/play-dates';
 import { isPlayFollowUpDue } from '@/lib/crm/play-member-presentation';
 import { allowsCrmCatalogProduct } from '@/lib/crm/play-order';
@@ -24,6 +24,7 @@ type SearchParams = Promise<{
   q?: string;
   addq?: string;
   create?: string;
+  groups?: string;
 }>;
 
 type RawUserRoleRow = { user_id: string; role: string };
@@ -52,6 +53,9 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
   if (!ctx) redirect('/app');
 
   const params = (await searchParams) ?? {};
+  const canPlan = process.env.VIVO_PLAY_GROUPS === '1' && ctx.roles.includes('admin');
+  const grouping = canPlan && params.create === '1' && params.groups === '1';
+  if (params.groups === '1' && !grouping) notFound();
   const requestedPlayId = Math.max(0, Math.trunc(numberValue(params.play, 0)));
   const requestedPage = Math.max(1, Math.trunc(numberValue(params.page, 1)));
   const search = String(params.q ?? '').trim().slice(0, 80);
@@ -92,7 +96,8 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
   if (rolesResult.error) throw new Error(rolesResult.error.message);
 
   const playIds = (playsResult.data ?? []).map((row) => Number(row.id));
-  await Promise.all((playsResult.data ?? []).filter(row => ['draft', 'frozen', 'active', 'paused'].includes(row.status)
+  // The private designer does not need to synchronize operational coupon options.
+  if (!grouping) await Promise.all((playsResult.data ?? []).filter(row => ['draft', 'frozen', 'active', 'paused'].includes(row.status)
     && row.rules_snapshot?.coupon_draft?.eligibility_mode === 'families').map(async row => {
     const { error } = await ctx.supabase.rpc('crm_sync_coupon_options_v1', { p_play_id: Number(row.id) });
     if (error) throw new Error(error.message);
@@ -474,6 +479,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
       type: String(row.type),
       referenceValueUsd: benefitValue,
       inventoryGroup: row.inventory_group,
+      ...(grouping ? { commercialBrand: row.extra_fields?.commercial_brand ?? null } : {}),
       referenceAdvisorCostUsd: Math.min(advisorCost, benefitValue),
       referenceCompanyCostUsd: Math.max(0, benefitValue - advisorCost),
     };
@@ -504,6 +510,8 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
     <MasterPlaysClient
       today={playDateInput(new Date().toISOString())}
       roles={ctx.roles}
+      canPlan={canPlan}
+      grouping={grouping}
       plays={plays}
       selectedPlay={createMode ? null : selectedPlay}
       benefits={benefits}

@@ -1,5 +1,7 @@
 'use client';
 import { DEFAULT_GREETING } from '@/lib/crm/play-message';
+import GroupDesigner from './GroupDesigner';
+import type { GroupDraft } from '@/lib/crm/play-group-plan';
 import WorkspaceForm from '@/components/navigation/WorkspaceForm';
 
 import Link from '@/components/navigation/ContextLink';
@@ -43,6 +45,7 @@ import {
 } from './actions';
 
 export type PlayBenefit = {
+  commercialBrand?: string | null;
   inventoryGroup?: string | null;
   id: number;
   name: string;
@@ -210,6 +213,8 @@ export type MasterPlayAdvisorMonitor = {
 };
 
 type Props = {
+  canPlan?: boolean;
+  grouping?: boolean;
   today: string;
   roles: string[];
   plays: MasterPlay[];
@@ -427,7 +432,9 @@ function PlayProgress({ status, hasPreview }: { status: MasterPlay['status']; ha
 }
 
 function PlayDefinitionForm({
-  play,
+  play: source,
+  groupMode = false,
+  initial,
   plays,
   benefits,
   historyProducts,
@@ -444,7 +451,15 @@ function PlayDefinitionForm({
   busy: boolean;
   onSubmit: (input: SavePlayDraftInput) => void;
   audienceRevision?: boolean;
+  groupMode?: boolean;
+  initial?: GroupDraft;
 }) {
+  const definition = initial?.definition;
+  const play = source ?? (definition ? {
+    ...definition, seriesKey: definition.kind, rules: definition.filters, version: initial?.version,
+    id: undefined, copiedFromPlayId: null, status: 'draft', benefits: [] as MasterPlay['benefits'],
+    startsAt: definition.startsOn, endsAt: definition.endsOn, giftProductId: undefined,
+  } : null);
   const today = useMemo(() => caracasToday(), []);
   const fallbackBenefit = benefits.find((benefit) => benefit.id === play?.giftProductId) ?? benefits[0];
   const rules = play?.rules ?? {};
@@ -731,7 +746,7 @@ function PlayDefinitionForm({
         </div>
 
         <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#0B0B0D] p-1.5 sm:grid-cols-6">
-          {(Object.keys(KIND_LABELS) as PlayKind[]).map((option) => (
+          {(Object.keys(KIND_LABELS) as PlayKind[]).filter(k => !groupMode || k !== 'anniversary').map((option) => (
             <button
               key={option}
               type="button"
@@ -762,6 +777,7 @@ function PlayDefinitionForm({
           <textarea className={`${inputClass} min-h-16 resize-y py-2`} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Qué queremos lograr y cómo debe abordarse esta lista." />
         </Field>
 
+        {groupMode ? <p className="text-xs text-sky-200">Después de depurar la lista podrás definir mensajes y beneficios por grupo.</p> : <>
         <div className="rounded-2xl border border-cyan-400/20 bg-cyan-400/[0.04] p-3">
           <div className="mb-3">
             <h3 className="text-xs font-semibold text-cyan-100">Guion para ejecutar la jugada</h3>
@@ -989,6 +1005,7 @@ function PlayDefinitionForm({
         </div>
 
         }
+        </>}
         <div className="rounded-2xl border border-blue-400/20 bg-blue-400/[0.04] p-3">
           <div className="grid gap-3 md:grid-cols-[1fr_220px] md:items-end">
             <div>
@@ -996,7 +1013,7 @@ function PlayDefinitionForm({
               <p className="mt-1 text-[10px] text-blue-100/55">
                 El presupuesto usa únicamente el aporte de la empresa. El cargo del asesor se proyecta por separado.
               </p>
-              {projectedEconomicsPerClient ? (
+              {!groupMode && projectedEconomicsPerClient ? (
                 <div className="mt-2 grid gap-1 text-[10px] font-semibold text-blue-100/80 sm:grid-cols-2">
                   <span>Empresa por cliente: {moneyFormatter.format(projectedEconomicsPerClient.companyMinimum)} — {moneyFormatter.format(projectedEconomicsPerClient.companyMaximum)}</span>
                   <span>Asesor por cliente: {moneyFormatter.format(projectedEconomicsPerClient.advisorMinimum)} — {moneyFormatter.format(projectedEconomicsPerClient.advisorMaximum)}</span>
@@ -1017,6 +1034,7 @@ function PlayDefinitionForm({
           </div>
         </div>
 
+        {groupMode && <p className="text-xs text-violet-200">Las condiciones de compra solo corresponden a los grupos con beneficio. Quedarán en borrador.</p>}
         <div className="rounded-2xl border border-violet-400/20 bg-violet-400/[0.04] p-3">
           <div className="mb-3">
             <h3 className="text-xs font-semibold text-violet-100">Condición para aplicar el obsequio</h3>
@@ -1406,7 +1424,7 @@ function PlayDefinitionForm({
       {editable || audienceRevision ? (
         <div className="flex flex-col gap-2 border-t border-[#242433] pt-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-[10px] text-[#B7B7C2]">{audienceRevision ? 'Probar no cambia la publicación. Reservas, entregas y seguimientos se conservan.' : 'La prueba guardará el borrador y calculará inmediatamente los candidatos.'}</p>
-          <button type="submit" disabled={busy || (!audienceRevision && benefits.length === 0)} className={buttonPrimary}>
+          <button type="submit" disabled={busy || (!groupMode && !audienceRevision && benefits.length === 0)} className={buttonPrimary}>
             {audienceRevision ? 'Probar ajustes de la lista' : play ? 'Actualizar y probar de nuevo' : 'Probar definición'}
           </button>
         </div>
@@ -1911,6 +1929,8 @@ function PlayMonitor({
 export default function MasterPlaysClient({
   today,
   roles,
+  canPlan,
+  grouping,
   plays,
   selectedPlay,
   benefits,
@@ -2019,6 +2039,14 @@ export default function MasterPlaysClient({
     run(() => removePublishedPlayClientAction(play.id, member.clientId, reason));
   }
 
+  if (canPlan && grouping && roles.includes('admin')) {
+    return <GroupDesigner products={benefits} renderDefinition={(initial, busy, submit) => (
+      <PlayDefinitionForm key={initial?.id ?? 'new'} play={null} groupMode initial={initial}
+        plays={plays} benefits={benefits} historyProducts={historyProducts}
+        activeAdvisors={activeAdvisors} busy={busy} onSubmit={submit} />
+    )} />;
+  }
+
   return (
     <div className="min-h-screen bg-[#0B0B0D] text-[#F5F5F7]">
       <ModulePreference moduleKey={activeModuleKey} />
@@ -2037,6 +2065,7 @@ export default function MasterPlaysClient({
               <span className="rounded-full border border-amber-400/20 px-2 py-1 text-amber-200">{playCounts.review} revisión</span>
               <span className="rounded-full border border-emerald-400/20 px-2 py-1 text-emerald-200">{playCounts.shared} compartidas</span>
             </div>
+            {canPlan && <Link href="/app/admin/jugadas?create=1&groups=1" prefetch={false} className="text-xs text-sky-200">Diseñar grupos</Link>}
             <Link href="/app/master/plays?create=1" className={buttonPrimary}>+ Nueva jugada</Link>
           </div>
         </div>
