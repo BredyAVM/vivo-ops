@@ -46,3 +46,22 @@ test('Una respuesta parcial, ajena, duplicada o de otro día no se transforma en
   assert.equal(decode([],{advisors:[{id,name:'Otra cuenta'}]}),null);
   assert.deepEqual(decode([]).tasks,[]);
 });
+
+test('B4 proyecta solo el paso y su destino entre 101 tareas de la cartera del asesor', () => {
+  const outreach = {play: 23, member: 11, step: 'contact'};
+  const tasks = Array.from({length:101}, (_,i)=>({...task, id: id.slice(0,-3)+String(i+1).padStart(3,'0')}));
+  tasks[100].outreach = {...outreach, privateField:'ignorar'};
+  const result = decodeAgenda({today, advisors:[],tasks},'advisor',advisor,dailyRange('advisor',{},now));
+  assert.equal(result.tasks.length,101);
+  assert.deepEqual(result.tasks[100].outreach,outreach);
+  assert.equal(result.tasks[0].outreach,undefined);
+});
+
+test('B4 rechaza enlaces inválidos y tareas de otro asesor', () => {
+  const outreach = {play:23, member:11, step:'launched'};
+  for (const patch of [{advisor:id},{kind:'quote'},{brand:'muerdeme'},{playStep:'control'},{playStep:'contact'}, {outreach:{...outreach,member:-1}},
+    {outreach:{...outreach,play:'23'}},{outreach:{...outreach,step:'unrecognized'}}]) {
+    assert.equal(decodeAgenda({today, advisors:[], tasks:[{...task,outreach,...patch}]},
+      'advisor',advisor,dailyRange('advisor',{},now)), null);
+  }
+});

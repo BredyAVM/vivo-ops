@@ -23,6 +23,9 @@ export type PlayFollowUpAction =
 
 type RecordPlayFollowUpInput = {
   playMemberId: number;
+  workVersion?: number;
+  response?: string;
+  day?: string;
   action: PlayFollowUpAction;
   note?: string | null;
   followUpAt?: string | null;
@@ -121,7 +124,16 @@ export async function recordClientPlayFollowUpAction(input: RecordPlayFollowUpIn
       return { ok: false as const, message: 'La fecha del próximo seguimiento no es válida.' };
     }
 
-    const { data, error } = await ctx.supabase.rpc('crm_record_play_member_action_v3', {
+    const linked = input.workVersion !== undefined;
+    if (linked && !(process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1')) return { ok: false as const, message: 'Actualiza la agenda.' };
+    if (linked && (!ctx.roles.includes('advisor') || !Number.isSafeInteger(input.workVersion) ||
+        (input.day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(input.day)))) {
+      return { ok: false as const, message: 'Actualiza la gestión antes de continuar.' };
+    }
+    const { data, error } = linked ? await ctx.supabase.rpc('crm_b4_record_v1', {
+      p_member: playMemberId, p_version: input.workVersion,
+      p_step: input.response ?? input.action, p_day: input.day ?? null, p_reason: note,
+    }) : await ctx.supabase.rpc('crm_record_play_member_action_v3', {
       p_play_member_id: playMemberId,
       p_action: input.action,
       p_note: note,
@@ -130,19 +142,21 @@ export async function recordClientPlayFollowUpAction(input: RecordPlayFollowUpIn
     });
 
     if (error) {
-      return { ok: false as const, message: error.message };
+      return { ok: false as const, message: linked ? 'La gestión no está disponible. Actualiza la lista.' : error.message };
     }
 
+    if (linked && data?.ok !== true) return { ok: false as const, message: 'La gestión cambió o la fecha está fuera de vigencia. Actualiza la lista.' };
     const result = data as { client_id?: number | string; undo_token?: string } | null;
     const clientId = Number(result?.client_id);
 
     revalidatePath('/app/advisor/plays');
     revalidatePath('/app/advisor/clients');
+    revalidatePath('/app/advisor/tasks');
     if (Number.isFinite(clientId) && clientId > 0) {
       revalidatePath(`/app/advisor/clients/${Math.trunc(clientId)}`);
     }
 
-    return { ok: true as const, message: successMessage(input.action), undoToken: result?.undo_token ?? null };
+    return { ok: true as const, message: linked && input.response ? 'Agenda actualizada.' : successMessage(input.action), undoToken: result?.undo_token ?? null };
   } catch (error) {
     return {
       ok: false as const,

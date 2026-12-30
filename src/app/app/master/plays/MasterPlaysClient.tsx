@@ -1,4 +1,6 @@
 'use client';
+import PlayOriginPanel from './PlayOriginPanel';
+import type { PlayOrigin } from '@/lib/crm/play-origin';
 import { DEFAULT_GREETING } from '@/lib/crm/play-message';
 import GroupDesigner from './GroupDesigner';
 import type { GroupDraft } from '@/lib/crm/play-group-plan';
@@ -163,6 +165,7 @@ export type PlayAmendment = {
 };
 
 export type MasterPlayMonitorSummary = {
+  origin?: PlayOrigin | null;
   totalMembers: number;
   pendingMembers: number;
   contactedMembers: number;
@@ -1827,6 +1830,7 @@ function PlayMonitor({
           </div>
         ))}
       </div>
+      {summary.origin !== undefined && <PlayOriginPanel stats={summary.origin} />}
       {summary.advisors.length > 0 ? (
         <div className="mt-4 overflow-x-auto rounded-xl border border-[#242433]">
           <table className="min-w-[1040px] w-full border-collapse text-left text-[10px]">

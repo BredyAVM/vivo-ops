@@ -1,3 +1,4 @@
+import { decodeWork } from '@/lib/daily-tasks/play-work';
 import Link from 'next/link';
 import { allowedOutreach } from '@/lib/crm/preference-outreach';
 import { getAuthContext } from '@/lib/auth';
@@ -91,7 +92,7 @@ type MemberRow = {
 };
 
 type ViewFilter = 'all' | 'pending' | 'follow_up' | 'contacted' | 'responded' | 'launched' | 'converted' | 'no_apply';
-type SearchParams = Promise<{ play?: string; view?: string; month?: string }>;
+type SearchParams = Promise<{ focusMember?: string; play?: string; view?: string; month?: string }>;
 
 const dateTimeFormatter = new Intl.DateTimeFormat('es-VE', {
   day: '2-digit',
@@ -328,6 +329,9 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const selectedPlay = plays.find((play) => Number(play.id) === requestedPlayId) ?? plays[0] ?? null;
   const monthPicker = <MonthPicker month={period.selectedMonth} months={period.months} />;
 
+  if (query.focusMember && (!selectedPlay || Number(selectedPlay.id) !== requestedPlayId)) {
+    return <EmptyBlock title="Esta tarea ya no está disponible" detail="Actualiza tu agenda antes de continuar." />;
+  }
   if (!selectedPlay) {
     return (
       <div className="space-y-3">
@@ -429,6 +433,17 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
     const { data, error } = await ctx.supabase.rpc('crm_preference_list_v1', { p_members: batch });
     return error ? null : data;
   }) : null;
+  const work: ReturnType<typeof decodeWork> = new Map();
+  if (interactive && process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1') {
+    const ids = allMembers.map(m => Number(m.id));
+    for (let i = 0; i < ids.length; i += 250) {
+      const batch = ids.slice(i, i + 250);
+      const { data, error } = await ctx.supabase.rpc('crm_b4_status_v1', { p_members: batch });
+      const states = error ? null : decodeWork(data, batch);
+      if (!states) return <EmptyBlock title="No pudimos verificar la agenda" detail="Actualiza antes de contactar." />;
+      for (const [id, state] of states) work.set(id, state);
+    }
+  }
   const outreach: OutreachRow[] = interactive ? allMembers
     .filter(m => isEvaluablePlayMember(m) || latestRequest(m)?.status === 'approved')
     .map(m => {
@@ -440,6 +455,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       const since = m.contacted_at || m.play_launched_at;
       const ordinaryId = ordinary && since && Date.parse(ordinary.created_at) >= Date.parse(since) ? ordinary.id : null;
       return {
+        work: work?.get(Number(m.id)),
         id: Number(m.id), clientId: Number(m.client_id), name: client?.full_name?.trim() || 'Cliente sin nombre',
         restricted: checkPreferences && !allowed?.has(Number(m.id)),
         phone: checkPreferences && !allowed?.has(Number(m.id)) ? null : normalizePhoneDetailed(client?.phone ?? null).e164?.slice(1) || null,
@@ -556,7 +572,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       {interactive && !membersResult.error ? <>
         {purchases.error && <p className="text-xs text-amber-200">No se pudieron consultar compras sin canje.</p>}
         {checkPreferences && allowed === null && <p role="alert" className="text-xs text-amber-200">No se pudieron verificar las preferencias. Actualiza antes de contactar.</p>}
-        <PlayContactList checkPreferences={checkPreferences} key={String(selectedPlay.id)} rows={outreach} initialView={view} href={currentHref}
+        <PlayContactList focusMember={Number(query.focusMember) || undefined} checkPreferences={checkPreferences} key={String(selectedPlay.id) + '-' + String(Number(query.focusMember) || 0)} rows={outreach} initialView={view} href={currentHref}
           greeting={selectedPlay.greeting_template} proposal={selectedPlay.message_template}
           advisor={String(ctx.user.user_metadata?.full_name || ctx.user.user_metadata?.name || 'tu asesor')}
           validity={playLastDayLabel(selectedPlay.ends_at)} endsAt={selectedPlay.ends_at} daily={selectedPlay.benefit_recurrence_mode === 'daily'} />

@@ -377,6 +377,16 @@ export default async function AdvisorClientProfilePage({
   const selectedMember = memberships.find((member) => Number(member.id) === requestedMemberId)
     ?? memberships.find((member) => ['active', 'paused'].includes(one(member.play)?.status ?? ''))
     ?? null;
+  let linked = false;
+  let unavailableWork = false;
+  if (selectedMember && process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1') {
+    const id = numberValue(selectedMember.id);
+    try {
+      const { data, error } = await ctx.supabase.rpc('crm_b4_status_v1', { p_members:[id] });
+      unavailableWork = !!error || !Array.isArray(data);
+      linked = unavailableWork || data.length > 0;
+    } catch { unavailableWork = linked = true; }
+  }
   const selectedPlay = selectedMember ? one(selectedMember.play) : null;
 
   const membershipIds = memberships
@@ -607,6 +617,12 @@ export default async function AdvisorClientProfilePage({
                     ? 'Esta ficha tiene una restricción para Jugadas. ' : ''}
                   Continúa la atención habitual y respeta los beneficios ya ofrecidos.
                 </p>
+              ) : linked && isPlayActive ? (
+                unavailableWork ? <p role="alert">Actualiza la ficha para verificar la gestión.</p> :
+                <Link prefetch={false} className="mb-2 block rounded-xl border border-yellow-400 p-3 text-yellow-200"
+                  href={'/app/advisor/plays?play=' + Number(selectedPlay.id) + '&focusMember=' + Number(selectedMember.id)}>
+                  Abrir gestión en Jugadas
+                </Link>
               ) : mayPropose && selectedPlay.message_template ? (
               <div className="mb-3">
                 <PlayMessageCard
@@ -646,7 +662,7 @@ export default async function AdvisorClientProfilePage({
               ) : null}
             </div>
             <div className="mt-3">
-              {mayPropose && !selectedMemberReservation && <ClientFollowUpPanel
+              {!linked && mayPropose && !selectedMemberReservation && <ClientFollowUpPanel
                 playMemberId={numberValue(selectedMember.id)}
                 isActive={isPlayActive && selectedMember.benefit_status === 'available'}
                 isCompleted={selectedMember.benefit_status === 'redeemed'}

@@ -32,7 +32,7 @@ async function pendingKey(actor: string, payload: string) {
   return 'vivo.task.retry.' + Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export default function Planner({ data, actor }: { data: AgendaData; actor: string }) {
+export default function Planner({ data, actor, children }: { data: AgendaData; actor: string; children?: React.ReactNode }) {
   const { advisors, tasks, today, from, until } = data;
   const router = useRouter();
   const [advisor, setAdvisor] = useState('');
@@ -153,6 +153,7 @@ export default function Planner({ data, actor }: { data: AgendaData; actor: stri
         </div>
         <button type="button" className={button} onClick={() => router.refresh()} disabled={pending}>Actualizar</button>
       </header>
+      {children}
       {notice && <p role={notice.ok ? 'status' : 'alert'} className={'sticky top-16 z-10 rounded-xl p-3 ' + (notice.ok ? 'bg-emerald-950 text-emerald-200' : 'bg-rose-950 text-rose-200')}>{notice.message}</p>}
       <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[21rem_minmax(0,1fr)]">
         <section className={panel} aria-labelledby="new-task">
@@ -248,7 +249,7 @@ export default function Planner({ data, actor }: { data: AgendaData; actor: stri
             <li key={t.id} className="space-y-3 py-4">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1 basis-64">
-                  <p className="text-xs text-zinc-400">{names.get(t.advisor)} · {brands[t.brand]} · {types[t.kind]}</p>
+                  <p className="text-xs text-zinc-400">{names.get(t.advisor)} · {brands[t.brand]} · {t.playStep && t.playStep !== 'follow_up' ? 'Jugada' : types[t.kind]}</p>
                   <p className="my-1 break-words font-medium">{t.title}</p>
                   <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-300">
                     <span className={t.status === 'done' ? 'text-emerald-300' : t.status === 'open' ? 'text-yellow-200' : 'text-zinc-400'}>{statuses[t.status]}</span>

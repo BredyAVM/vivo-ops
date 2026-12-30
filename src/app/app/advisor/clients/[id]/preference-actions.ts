@@ -22,7 +22,7 @@ export async function savePreference(input:PreferenceInput & Pick<PreferenceVers
   }catch{return null;}
 }
 
-export async function verifyOutreach(client:number,member:number){
+export async function verifyOutreach(client:number,member:number,version?:number,step?:'contact'|'launched'){
   // Legacy screens do not call this check. A tab opened while it was enabled
   // must not read a subsequent shutdown as approval.
   if(process.env.VIVO_CRM_PREFERENCES!=='1')return false;
@@ -30,6 +30,13 @@ export async function verifyOutreach(client:number,member:number){
   try{
     const ctx=await requireAuthContext();
     if(!ctx.roles.includes('advisor'))return false;
+    if(process.env.VIVO_B4_TASKS==='1' && process.env.VIVO_DAILY_TASKS==='1'){
+      const {data,error}=await ctx.supabase.rpc('crm_b4_can_open_v1',{
+        p_client:client,p_member:member,p_version:version??null,p_step:step??null
+      });
+      return !error && data===true;
+    }
+    if(version!==undefined)return false;
     const {data,error}=await ctx.supabase.rpc('crm_preference_check_v1',{
       p_client:client,p_member:member,p_channel:'whatsapp',p_purpose:'campaign',p_brand:'vivo'
     });

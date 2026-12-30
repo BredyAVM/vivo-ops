@@ -108,7 +108,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
   }, [router, today]);
 
   function complete(task: Task) {
-    if (busy || lock.current || task.status !== 'open') return;
+    if (busy || lock.current || task.outreach || task.status !== 'open') return;
     if (!navigator.onLine) {
       setNotice({ ok: false, message: 'Sin conexión. Reconéctate y actualiza tus tareas antes de reintentar.' });
       return;
@@ -141,7 +141,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
             <p className="text-xs text-[#B2BDCF]">
               <span className={task.brand === 'vivo' ? 'text-[#F7DA66]' : 'text-orange-300'}>
                 {brandNames[task.brand]}
-              </span> · {kindNames[task.kind]}
+              </span> · {task.playStep && task.playStep !== 'follow_up' ? 'Jugada' : kindNames[task.kind]}
             </p>
             <h3 className="text-sm font-semibold leading-5">{task.title}</h3>
             <p className="text-xs text-[#B2BDCF]">Prevista para {task.day === today ? 'hoy' : label(task.day)}</p>
@@ -151,7 +151,13 @@ export default function Agenda({ data }: { data: AgendaData }) {
               <p className="text-xs font-medium text-emerald-300">Realizada · {label(task.doneDay)}</p>}
             {task.status === 'withdrawn' && <p className="text-xs text-zinc-300">Retirada</p>}
           </div>
-          {task.status === 'open' &&
+          {task.status === 'open' && task.outreach && (
+            <Link prefetch={false} className={control + ' flex items-center text-yellow-200 ' + focus}
+              href={'/app/advisor/plays?play=' + task.outreach.play + '&focusMember=' + task.outreach.member}>
+              {task.outreach.step === 'contact' ? 'Abrir saludo' : task.outreach.step === 'follow_up' ? 'Abrir seguimiento' : 'Abrir gestión'} →
+            </Link>
+          )}
+          {task.status === 'open' && !task.outreach &&
             <button type="button" disabled={busy || !!saving} onClick={() => complete(task)}
               aria-label={'Marcar realizada · ' + task.title + ' · ' + brandNames[task.brand] + ' · ' + label(task.day)}
               className={'min-h-11 grow rounded-xl border border-[#786C23] bg-[#302C14] px-3 py-2 text-xs font-semibold text-[#FFE96E] hover:bg-[#443D16] sm:grow-0 ' + focus}>
@@ -168,6 +174,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
         <h1 className="text-xl font-semibold tracking-tight">Tareas</h1>
         <p className="mt-1 text-xs text-[#B2BDCF]">{from === until ? label(from) : label(from) + ' – ' + label(until)}</p>
       </div>
+      <Link href="/app/advisor/commissions" prefetch={false} className={control + ' flex items-center ' + focus}>Ver Metas</Link>
       <button type="button" className={control + ' ' + focus} disabled={busy}
         onClick={() => start(() => router.refresh())}>Actualizar</button>
       <select aria-label="Filtrar por marca" value={brand} onChange={e => setBrand(e.target.value)}

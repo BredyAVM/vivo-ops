@@ -13,6 +13,8 @@ export type Task = {
   doneDay: string | null;
   doneAt: string | null;
   reason: string | null;
+  playStep?: 'contact' | 'launched' | 'follow_up';
+  outreach?: { play: number; member: number; step: 'contact' | 'launched' | 'follow_up' };
 };
 
 export type AgendaData = {
@@ -88,8 +90,21 @@ export function decodeAgenda(
         !(doneDay === null || dateKey(doneDay)) || !(doneAt === null || typeof doneAt === 'string')) return null;
     if (status === 'done' ? !doneDay || !doneAt || !Number.isFinite(Date.parse(doneAt))
       : doneDay !== null || doneAt !== null) return null;
+    const playStep = row.playStep;
+    if (playStep !== undefined && (brand !== 'vivo' || kind !== 'followup' ||
+        (playStep !== 'launched' && playStep !== 'contact' && playStep !== 'follow_up'))) return null;
+    let outreach: Task['outreach'];
+    if (row.outreach != null) {
+      if (scope !== 'advisor' || !record(row.outreach) || kind !== 'followup') return null;
+      const { play, member, step } = row.outreach;
+      if (typeof play !== 'number' || !Number.isSafeInteger(play) || play <= 0 ||
+          typeof member !== 'number' || !Number.isSafeInteger(member) || member <= 0 ||
+          (step !== 'contact' && step !== 'launched' && step !== 'follow_up')) return null;
+      if (brand !== 'vivo' || status !== 'open' || (playStep && playStep !== step)) return null;
+      outreach = { play, member, step };
+    }
     ids.add(id);
-    tasks.push({ id, advisor, day, originalDay, version, brand, kind, title, status, doneDay, doneAt, reason });
+    tasks.push({ id, advisor, day, originalDay, version, brand, kind, title, status, doneDay, doneAt, reason, ...(playStep ? {playStep} : {}), ...(outreach ? {outreach} : {}) });
   }
   return { ...range, tasks, advisors };
 }

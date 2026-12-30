@@ -1,0 +1,26 @@
+# B4 · Tareas de Jugadas de VIVO Fritos
+
+Candidato de desarrollo sobre 94a8dee. Sin autorización para instalarlo. No incluye B6, la publicación de grupos ni el lanzamiento de campañas. Los scripts de prueba usan una instancia temporal con datos ficticios. Nunca ejecutarlos contra un servicio compartido.
+
+## Revisión previa
+
+1. Cotejar la base de Git, el despliegue y los cambios posteriores. Validar el resultado de preflight.sql con el rol previsto de instalación. Devuelve únicamente metadatos. Exigir permisos de esquema, cinco dependencias presentes, b2_tables en verdadero, older_public_access en falso, los dos puntos de inserción válidos y cero objetos B4 previos. Detener ante diferencias de propietarios, cuerpos, reglas de seguridad, permisos por defecto, disparadores o automatismos sin revisar. Comprobar versiones reales de B1, Primer Contacto B2 y Preferencias B3. Comparar también las definiciones con el expediente del corte y confirmar los permisos de v3. La instalación se detiene si las definiciones v1 o v3 difieren de las revisadas.
+2. Conservar las definiciones y permisos originales de las dos funciones de seguimiento. Verificar reversión en una copia independiente que reproduzca las restricciones de las tablas reales. Exigir pruebas de lectura y escritura simulada con la versión anterior y la candidata, incluida recuperación de una reserva cancelada. Revisar la atribución de propuestas corregidas con Desempeño antes de publicar.
+3. En un entorno de prueba limpio, el único orden del candidato es base.sql, work.sql, plan.sql, statistics.sql y guards.sql en la misma sesión, una transacción con parada ante error. No aplicar la cadena histórica. Sin carga inicial. El último archivo añade una protección a Tareas y conserva las funciones de CRM v1 y v3 con una comprobación adicional después del bloqueo de la participación. No se instalan disparadores en Pedidos o Caja.
+4. Por defecto la tabla privada crm_b4_switch_v1 está vacía. La integración requiere también VIVO_B4_TASKS, VIVO_DAILY_TASKS y VIVO_CRM_PREFERENCES en 1 y los controles de B1 y B3 habilitados. Activar en laboratorio únicamente. Separar el permiso de publicar del permiso de repartir una campaña.
+
+## Operación acotada
+
+Administración → Negocio → Tareas → Programar Jugada de VIVO. Se selecciona una Jugada clásica activa con gestiones de lanzamiento aún intactas a cargo del titular actual. La vista previa no asigna. Reparto único por Jugada con máximo diario por asesor de esa lista, sin horarios, de forma consecutiva. Los días sugeridos se pueden adelantar. No se toma el máximo como capacidad total del asesor entre varias Jugadas. La fecha límite de programación respeta la vigencia y el paso de la lista a solo lectura en el cambio de mes de Maracaibo. No altera la vigencia comercial.
+
+En Tareas, la gestión abre la participación existente. Saludo y propuesta usan una sola tarea. Las reservas no completan tareas. El estado de entrega retira pendientes al consultar la agenda. La corrección con motivo antes de registrar una reacción conserva el registro anterior y repone la tarea cuando corresponde. Una sola tarea de seguimiento abierta por participación, reprogramable hasta su cierre. No se emiten mensajes. No se incorporan cotizaciones, puntos ni cambios de pago.
+
+## Estadísticas de origen
+
+En Administración, Jugadas, Supervisar ejecución, el nuevo panel usa exclusivamente conteos agregados de una Jugada activa, pausada o cerrada. La confirmación se lee de la última propuesta o corrección del asesor responsable. El embudo tradicional puede incluir acciones automáticas. La estadística distingue gestiones y aplicaciones entregadas por participación y pedido. La entrega de dos productos en un solo pedido cuenta una vez. Aplicaciones de pedidos diferentes pueden superar el número de participantes.
+
+La confirmación previa requiere que preceda al pedido y la reserva. Si inició el cliente y hay propuesta, se exige además que la propuesta preceda al inicio comprobable de la conversación. Un cliente sin propuesta previa con primer contacto válido entra en espontáneas. Se separa la declaración del asesor del registro automático de Máster delegado. Mostrador queda excluido. Marca contradictoria, atribución, corrección o cronología dudosas quedan sin determinar. El histórico sin cobertura aparece aparte. No extraer conclusiones causales. El panel no altera el cálculo vigente de Ejecutor.
+
+## Contención y recuperación
+
+Si falla la instalación antes del cierre, revertir la transacción completa. Tras una instalación sin uso, apagar primero el interruptor de B4 en la base y después VIVO_B4_TASKS. Mantener B1 y B3. Si ya se repartieron tareas, conservar vínculos, historial y guardas. Las tareas vinculadas quedan protegidas ante escrituras antiguas. Congelar nuevos repartos y corregir la versión antes de reanudar. Volver solo al código anterior puede dejar botones inoperantes en las tareas vinculadas. No borrar tablas, deshacer canjes, restaurar escritores sin guardas ni recrear listas. Verificar que las participaciones sin vínculo mantienen su flujo. Se ensayaron la reversión transaccional y la pausa con reactivación en un entorno local reducido. No se ha ensayado una recuperación sobre la base instalada.

@@ -1,3 +1,4 @@
+import { decodePlayOrigin } from '@/lib/crm/play-origin';
 import { notFound, redirect } from 'next/navigation';
 import { playDateInput } from '@/lib/crm/play-dates';
 import { isPlayFollowUpDue } from '@/lib/crm/play-member-presentation';
@@ -296,13 +297,16 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
     }
 
     if (['active', 'paused', 'closed'].includes(selectedPlay.status)) {
-      const [monitorResult, advisorMonitorResult] = await Promise.all([
+      const reportOrigin = ctx.roles.includes('admin') && process.env.VIVO_B4_TASKS === '1';
+      const [monitorResult, advisorMonitorResult, origin] = await Promise.all([
         ctx.supabase.rpc('crm_get_play_monitor_summary_v3', {
           p_play_id: selectedPlay.id,
         }),
         ctx.supabase.rpc('crm_get_play_advisor_monitor_v1', {
           p_play_id: selectedPlay.id,
         }),
+        reportOrigin ? Promise.resolve(ctx.supabase.rpc('crm_b4_statistics_v1', { p_play_id: selectedPlay.id }))
+          .then(({data,error}) => error ? null : decodePlayOrigin(data, selectedPlay.id)).catch(() => null) : undefined,
       ]);
       const { data: monitorData, error: monitorError } = monitorResult;
       if (monitorError) throw new Error(monitorError.message);
@@ -367,6 +371,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
         ? 0
         : 100 * operationalTotals.redeemedMembers / operationalTotals.totalMembers;
       monitorSummary = {
+        origin,
         totalMembers: operationalTotals.totalMembers,
         pendingMembers: operationalTotals.pendingMembers,
         contactedMembers: operationalTotals.contactedMembers,

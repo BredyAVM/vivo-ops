@@ -12,7 +12,8 @@ export async function loadAgenda(scope: Scope, query: Query) {
   const range = dailyRange(scope, query);
   if (!range) return { error: 'Elige un período válido de hasta 93 días.' } as const;
   try {
-    const { data, error } = await ctx.supabase.rpc('advisor_daily_tasks_v1', {
+    const linked = process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1';
+    const { data, error } = await ctx.supabase.rpc(linked ? 'crm_b4_agenda_v1' : 'advisor_daily_tasks_v1', {
       p_request: { op: 'list', scope, from: range.from, until: range.until },
     });
     const result = !error && decodeAgenda(data, scope, ctx.user.id, range);

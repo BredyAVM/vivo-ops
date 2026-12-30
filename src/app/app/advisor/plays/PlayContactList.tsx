@@ -1,5 +1,6 @@
 'use client';
 
+import AgendaResponse, { type Work } from './AgendaResponse';
 import Link from 'next/link';
 import { checkedOutreach, unavailable } from '@/lib/crm/preference-outreach';
 import { verifyOutreach } from '../clients/[id]/preference-actions';
@@ -13,13 +14,14 @@ import ClientNoApplyRequest from '../clients/[id]/ClientNoApplyRequest';
 import { recordClientPlayFollowUpAction, type PlayFollowUpAction } from '../clients/[id]/actions';
 
 export type OutreachRow = OutreachState & {
+  work?: Work;
   restricted: boolean;
   id: number; clientId: number; name: string; phone: string | null;
   due: boolean; purchases: number; days: number | null; benefit: string;
 };
 type Props = {
   checkPreferences: boolean;
-  rows: OutreachRow[]; initialView: string; href: string;
+  focusMember?: number; rows: OutreachRow[]; initialView: string; href: string;
   greeting: string | null; proposal: string | null; advisor: string; validity: string;
   daily: boolean; endsAt: string | null;
 };
@@ -29,16 +31,19 @@ const textButton = 'min-h-8 py-1 text-[11px] text-[#B9C2D3] underline underline-
 const cols = 'grid grid-cols-[minmax(0,1fr)_68px_78px_12px] items-center gap-1 px-2 sm:grid-cols-[minmax(0,1fr)_110px_110px_16px]';
 const normalize = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
-export default function PlayContactList({ checkPreferences, rows, initialView, href, greeting, proposal, advisor, validity, daily, endsAt }: Props) {
+export default function PlayContactList({ checkPreferences, focusMember, rows, initialView, href, greeting, proposal, advisor, validity, daily, endsAt }: Props) {
   const router = useRouter();
   const [view, setView] = useState(initialView);
   const [search, setSearch] = useState('');
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(() => rows.find(row => row.id === focusMember)?.id ?? null);
   const [drafts, setDrafts] = useState<Record<string,string>>({});
   const [tokens, setTokens] = useState<Record<number,string | null>>({});
   const [notice, setNotice] = useState<{ id: number; message: string; error: boolean } | null>(null);
   const [pending, start] = useTransition();
   const busy = useRef(false);
+  useEffect(() => {
+    if (focusMember) document.getElementById('contact-' + focusMember)?.scrollIntoView({ block: 'center' });
+  }, [focusMember]);
   // Orders may have changed in another tab or at the counter while the list was hidden.
   useEffect(() => {
     let checked = Date.now();
@@ -57,6 +62,11 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
   const [denied, setDenied] = useState<number[]>([]);
   const list = rows.map(row => {
     const state = outreachState(row);
+    if (row.work?.contactOnly || row.work?.initialDone) state.propose = false;
+    if (row.work?.initialDone) state.pending = false;
+    if (row.work?.closed && !state.blocked && !row.work.initialDone) return {
+      ...row, ...state, restricted: true, pending: false, propose: false, due: false, outcome: 'Retirada'
+    };
     if (!row.restricted && !denied.includes(row.id)) return { ...row, ...state };
     if (state.blocked) return { ...row, ...state, due: false };
     return { ...row, ...state, due: false, restricted: true, pending: false, propose: false,
@@ -72,7 +82,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
     ['converted','Aplicadas',r => r.redeemed],
     ['contacted','Saludados',r => !r.removed && r.contacted],
     ['responded','Respondieron',r => !r.removed && r.answered],
-    ['follow_up','Seguimientos',r => !r.blocked && !r.restricted && (r.due || r.workflow_status === 'follow_up_scheduled')],
+    ['follow_up','Seguimientos',r => !r.blocked && !r.restricted && (r.work ? !!r.work.day : r.due || r.workflow_status === 'follow_up_scheduled')],
     ['no_apply','No aplica',r => r.request === 'pending' || (r.removed && r.request === 'approved')],
   ];
   const matches = filters.find(([key]) => key === view)?.[2] ?? filters[0][2];
@@ -89,7 +99,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
     requestAnimationFrame(() => document.getElementById('contact-' + id)?.scrollIntoView({ block: 'nearest' }));
   }
 
-  async function record(row: Entry, action: PlayFollowUpAction, body?: string, reason?: string) {
+  async function record(row: Entry, action: PlayFollowUpAction, body?: string, reason?: string, response?: string, day?: string) {
     if (busy.current || pending || row.blocked) return;
     if (row.restricted && (body !== undefined || ['contact','launched','later','follow_up'].includes(action))) return;
     const fail = (message: string) => setNotice({ id: row.id, message, error: true });
@@ -99,7 +109,7 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
       const url = 'https://wa.me/' + row.phone + '?text=' + encodeURIComponent(body.trim());
       if (checkPreferences) {
         busy.current = true;
-        const issue = await checkedOutreach(async () => await verifyOutreach(row.clientId, row.id)
+        const issue = await checkedOutreach(async () => await verifyOutreach(row.clientId, row.id, row.work?.version, action === 'contact' ? 'contact' : 'launched')
           && (!endsAt || Date.parse(endsAt) > Date.now()), url);
         busy.current = false;
         if (issue) {
@@ -116,16 +126,22 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
         tab.location.replace(url);
       } catch { return fail('No se pudo abrir WhatsApp. No se registró el paso.'); }
       try { void navigator.clipboard?.writeText(body.trim()).catch(() => {}); } catch { /* The prefilled link also works without clipboard access. */ }
+      if (row.work) {
+        setNotice({ id: row.id, message: action === 'contact'
+        ? 'Saludo pendiente. Si lo enviaste, pulsa «Ya saludé».'
+        : 'Propuesta pendiente. Si la enviaste, pulsa «Ya la lancé».', error: false });
+        return;
+      }
     }
     busy.current = true;
     setNotice(null);
     start(async () => {
       try {
         const result = await recordClientPlayFollowUpAction({
-          playMemberId: row.id, action, channel: body !== undefined ? 'whatsapp' : 'other',
+          playMemberId: row.id, action, channel: body === undefined ? 'other' : 'whatsapp', workVersion: row.work?.version, response, day,
           note: action === 'undo_outreach' ? tokens[row.id] : reason ?? null,
         });
-        if (!result.ok) return fail(result.message);
+        if (!result.ok) { if (row.work) router.refresh(); return fail(result.message); }
         setTokens(t => ({ ...t, [row.id]: result.undoToken }));
         setNotice({ id: row.id, message: result.message, error: false });
       } catch {
@@ -162,14 +178,16 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
       {notice?.id === r.id && <p role="status" className={notice.error ? 'text-red-300' : 'text-emerald-300'}>{notice.message}</p>}
       {tokens[r.id] && !r.blocked && <button className={textButton} disabled={pending} onClick={() => record(r,'undo_outreach')}>Deshacer último registro · 10 min</button>}
       {r.blocked ? <p className="rounded-xl bg-white/5 p-3 leading-5">
-        {r.reserved ? 'Beneficio reservado. Se registraron el saludo, la respuesta y el lanzamiento. La entrega confirma el canje.'
+        {r.work && r.reserved ? 'Beneficio reservado. La tarea queda en pausa.'
+          : r.work && r.redeemed ? 'Beneficio entregado. Se retiran los pendientes al actualizar Tareas.'
+          : r.reserved ? 'Beneficio reservado. El seguimiento puede completarse automáticamente con la reserva. La entrega confirma el canje.'
           : r.redeemed ? 'Beneficio entregado. Seguimiento completado.'
           : r.request === 'pending' ? 'No aplica en revisión. Sigue contando hasta que se apruebe.'
           : 'Seguimiento cerrado para este cliente.'}</p> : <>
         {r.restricted && <p className="rounded-xl bg-white/5 p-3 leading-5">Sin contacto de Jugadas. La atención habitual sigue disponible desde la ficha.</p>}
-        {!r.restricted && !r.launched && <>
+        {!r.restricted && !r.launched && !r.work?.initialDone && !(r.work?.contactOnly && r.contacted) && <>
           <div className="flex items-center justify-between">
-            <b>{first ? '1 · Saludo' : '2 · Propuesta'}</b>
+            <b>{r.work?.contactOnly ? 'Solo contacto' : first ? '1 · Saludo' : r.work ? 'Saludo registrado · falta presentar' : '2 · Propuesta'}</b>
             {body !== suggested && <button className={textButton} onClick={() => setDrafts(d => ({ ...d, [key]: suggested }))}>Restaurar texto</button>}
           </div>
           <textarea key={key} className="block w-full resize-y rounded-xl border border-emerald-800 bg-[#102720] p-3 text-base text-emerald-50"
@@ -178,26 +196,51 @@ export default function PlayContactList({ checkPreferences, rows, initialView, h
           <div className="flex flex-wrap gap-2">
             <button disabled={pending || !r.phone || !body.trim()} onClick={() => record(r,action,body)}
               className="min-h-11 flex-1 rounded-xl bg-[#81E5B4] px-2 text-xs font-bold text-[#0D3020] disabled:opacity-50">Copiar y abrir WhatsApp ↗</button>
-            <button className={button} disabled={pending} onClick={() => record(r,action)}>{first ? 'Ya saludé' : 'Ya la lancé'}</button>
+            <button className={button + " min-h-11 border-yellow-400 text-yellow-200"} disabled={pending} onClick={() => record(r,action)}>{first ? 'Ya saludé' : 'Ya la lancé'}</button>
           </div>
           <p className="text-[10px] text-slate-400">{!r.phone ? 'Sin teléfono válido. Puedes registrar tu gestión manualmente.'
-            : first ? 'Abrir WhatsApp registra el saludo. Envía el mensaje en el chat.' : 'Puedes lanzarla ahora o esperar respuesta.'}</p>
+            : !r.work ? (first ? 'Abrir WhatsApp registra el saludo. Envía el mensaje en el chat.' : 'Puedes lanzarla ahora o esperar respuesta.')
+            : first ? 'Confirma el saludo solo después de enviarlo.' : 'Confirma la propuesta solo después de enviarla.'}</p>
         </>}
-        {r.contacted && <div className="flex flex-wrap items-center gap-1.5">
+        {r.work && !r.restricted && !r.work.closed && r.contacted && !r.work.response && (
+          <button className={button} disabled={pending || r.answered} onClick={() => record(r,'responded')}>
+            {r.answered ? '\u2713 ' : ''}Respondió al saludo
+          </button>
+        )}
+        {r.work?.initialDone && !r.restricted && (
+          <AgendaResponse key={'answer-'+r.id+'-'+r.work.version} work={r.work} busy={pending}
+            save={(response, day) => record(r, 'follow_up', undefined, undefined, response, day)} />
+        )}
+        {r.work && !r.restricted && !r.work.closed && r.contacted && !r.work.response && (
+          <details key={'correction-'+r.id+'-'+r.work.version} className="rounded-xl border border-[#30303B] p-3">
+            <summary className="cursor-pointer font-semibold">Corregir último paso</summary>
+            <form className="mt-2 grid gap-2" onSubmit={e => {
+              e.preventDefault();
+              const reason = String(new FormData(e.currentTarget).get('reason') ?? '').trim();
+              if (reason.length >= 3) record(r, r.launched ? 'clear_launch' : r.answered ? 'clear_response' : 'clear_contact', undefined, reason);
+            }}>
+              <p>{!r.launched && r.answered ? 'Desmarcar la respuesta al saludo.' : r.launched ? 'Desmarcar la propuesta.' : 'Desmarcar el saludo.'} {(!r.answered || r.launched) && 'La gestión volverá a pendientes.'}</p>
+              <input aria-label="Motivo de corrección" name="reason" required minLength={3} maxLength={160}
+                className="rounded-lg bg-[#111118] p-2" placeholder="Motivo sin datos del cliente" />
+              <button className={button} disabled={pending}>Confirmar corrección</button>
+            </form>
+          </details>
+        )}
+        {!r.work && r.contacted && <div className="flex flex-wrap items-center gap-1.5">
           <button className={button} disabled={pending || r.answered} onClick={() => record(r,'responded')}>{r.answered ? '✓ ' : ''}Respondió al saludo</button>
           {r.launched && ([['accepted','Le interesa'],['later','Más tarde'],['not_interested','No le interesa']] as const).filter(([value]) => !r.restricted || value !== 'later').map(([value,label]) =>
             <button key={value} disabled={pending || r.reaction === label} className={button + ' aria-pressed:border-emerald-500 aria-pressed:text-emerald-200'}
               aria-pressed={r.reaction === label} onClick={() => record(r,value)}>{label}</button>)}
         </div>}
       </>}
-      {r.due && <p className="text-amber-200">Seguimiento pendiente · revisa la ficha</p>}
+      {!r.work && r.due && <p className="text-amber-200">Seguimiento pendiente · revisa la ficha</p>}
       <div className="flex items-center gap-3">
         {r.orderId && <Link prefetch={false} className={textButton} href={withAdvisorReturnTo('/app/advisor/orders/' + r.orderId, href)}>
           {r.reserved || r.redeemed ? 'Ver pedido' : 'Ver compra sin canje'}</Link>}
-        {!r.removed && !r.reserved && r.request !== 'pending' && (r.benefit_status === 'available' || daily) &&
+        {!r.work?.contactOnly && !r.removed && !r.reserved && r.request !== 'pending' && (r.benefit_status === 'available' || daily) &&
           <Link href={orderHref} prefetch={false} className={button + ' inline-flex items-center text-yellow-200'}>Crear pedido</Link>}
       </div>
-      {!r.blocked && r.contacted && <details className="rounded-xl border border-[#30303B] p-3">
+      {!r.work && !r.blocked && r.contacted && <details className="rounded-xl border border-[#30303B] p-3">
         <summary className="cursor-pointer font-semibold">Corregir seguimiento</summary>
         <form className="mt-2 grid gap-2" onSubmit={e => {
           e.preventDefault();
