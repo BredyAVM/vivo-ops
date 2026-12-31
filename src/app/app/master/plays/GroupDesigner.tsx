@@ -4,8 +4,9 @@ import { useRef, useState, type ReactNode } from 'react';
 import Link from '@/components/navigation/ContextLink';
 import { catalogMatches, type Brand, type GroupDraft, type GroupHeader, type GroupPlan } from '@/lib/crm/play-group-plan';
 import type { PlayBenefit } from './MasterPlaysClient';
-import { groupDraftAction, type SavePlayDraftInput, type ReleaseWindow, type ReleaseBudget } from './actions';
+import { groupDraftAction, type SavePlayDraftInput, type ReleaseWindow, type ReleaseBudget, type ScheduleDay, type ScheduleLoad } from './actions';
 import PlayGroupPanel from './PlayGroupPanel';
+import PlayEffectivenessPanel from './PlayEffectivenessPanel';
 import type { ReviewSummary } from '@/lib/crm/play-group-review';
 
 const card = 'space-y-3 rounded-2xl border border-[#30303B] bg-[#121218] p-4';
@@ -15,9 +16,76 @@ const field = 'min-h-11 min-w-0 rounded-lg border border-[#40404D] bg-[#0B0B0D] 
 
 function usd(cents:number) { return 'USD ' + (cents/100).toFixed(2); }
 
-function Release({id,data,start,end,special}:{id:string;data:ReviewSummary} & ReleaseWindow) {
-  const [day,select] = useState(start);
+type CalendarRow = { key:number; day:string; limit:string };
+const caracasDate = new Intl.DateTimeFormat('en-CA',{timeZone:'America/Caracas',year:'numeric',month:'2-digit',day:'2-digit'});
+function currentDay() {
+  const parts = Object.fromEntries(caracasDate.formatToParts(new Date()).map(p=>[p.type,p.value]));
+  return parts.year+'-'+parts.month+'-'+parts.day;
+}
+const civilDay = new Intl.DateTimeFormat('es-VE',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long',year:'numeric'});
+function dateTitle(day:string) {
+  return civilDay.format(new Date(day + 'T12:00:00Z'));
+}
+
+function checkDays(rows:CalendarRow[],start:string,end:string): {days:ScheduleDay[]; issue?:string} {
+  const days:ScheduleDay[] = [];
+  const seen = new Set<string>();
+  for (const {day,limit} of rows) {
+    const stamp = Date.parse(day + 'T00:00:00Z');
+    if (!Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0,10)!==day || day<start || day>end)
+      return {days:[],issue:'Elige fechas vigentes dentro del intervalo de la Jugada.'};
+    if (seen.has(day)) return {days:[],issue:'La fecha del ' + dateTitle(day) + ' se repite. Deja una sola fila por día.'};
+    seen.add(day);
+    if (!/^\d+$/.test(limit) || Number(limit)<1 || Number(limit)>500)
+      return {days:[],issue:'Indica un cupo entero de 1 a 500 tareas por asesor para cada fecha.'};
+    days.push({day,max:Number(limit)});
+  }
+  return {days:days.sort((a,b)=>a.day.localeCompare(b.day))};
+}
+
+function LoadPreview({rows,days}:{rows:ScheduleLoad[];days:ScheduleDay[]}) {
+  const grouped = new Map<string,ScheduleLoad[]>();
+  for (const row of rows) {
+    if (!grouped.has(row.day)) grouped.set(row.day,[]);
+    grouped.get(row.day)?.push(row);
+  }
+  return <section aria-label="Carga prevista por asesor y día" className="w-full min-w-0 space-y-3 text-sm">
+    <h4 className="font-semibold">Carga prevista en ambas marcas</h4>
+    {days.map(({day})=>{
+      const entries = grouped.get(day) ?? [];
+      const total = entries.reduce((sum,row)=>sum+row.assigned,0);
+      return <div key={day} className="rounded-xl bg-zinc-950 p-3">
+        <h5 className="font-semibold text-yellow-200">{dateTitle(day)} · {total} {total===1?'nueva':'nuevas'}</h5>
+        <ul className="mt-2 divide-y divide-zinc-800">
+          {entries.map(row=><li key={row.advisor} className="grid min-w-0 items-center gap-1 py-2 sm:grid-cols-2">
+            <span className="break-words">{row.label}</span>
+            <dl className="grid grid-cols-3 gap-1 text-xs tabular-nums text-zinc-300">
+              <div><dt>Previas</dt><dd>{row.used}</dd></div>
+              <div><dt>Nuevas</dt><dd className="font-semibold text-white">+{row.assigned}</dd></div>
+              <div><dt>Total / cupo</dt><dd>{row.used+row.assigned} / {row.max}</dd></div>
+            </dl>
+          </li>)}
+        </ul>
+      </div>;
+    })}
+  </section>;
+}
+
+function Release({id,data,start,end,special,customDays}:{id:string;data:ReviewSummary} & ReleaseWindow) {
+  const [firstDay,select] = useState(start);
   const [limit,change] = useState('');
+  const [rows,setRows] = useState<CalendarRow[]>([]);
+  const [load,setLoad] = useState<ScheduleLoad[]>();
+  const sequence = useRef(0);
+  const [chosen,setChosen] = useState(false);
+  const custom = !!(customDays && data.actions && chosen);
+  const today = currentDay();
+  const firstAllowed = start > today ? start : today;
+  const lastAllowed = new Date(Date.parse(today+'T00:00:00Z')+365*86400000).toISOString().slice(0,10);
+  const last = end < lastAllowed ? end : lastAllowed;
+  const availableDays = 1 + (Date.parse(last)-Date.parse(firstAllowed))/86400000;
+  const {days,issue} = checkDays(rows,firstAllowed,last);
+  const day = custom ? days[0]?.day || '' : firstDay;
   const [follow,toggle] = useState(false);
   const [state,setState] = useState<'edit'|'preview'|'done'>('edit');
   const [budget,quote] = useState<ReleaseBudget>();
@@ -28,12 +96,19 @@ function Release({id,data,start,end,special}:{id:string;data:ReviewSummary} & Re
   const label = data.brand === 'muerdeme' ? 'Muérdeme' : 'VIVO Fritos';
   const menu = special && data.brand === 'muerdeme';
   const dayLabel = day.split('-').reverse().join('/');
-  const maximum = data.actions ? Number(limit) : 1;
+  const maximum = custom ? Math.max(...days.map(d=>d.max)) : data.actions ? Number(limit) : 1;
   const valid = day >= start && day <= end && Number.isInteger(maximum) && maximum >= 1 && maximum <= 500;
-  function edit() { setState('edit'); quote(undefined); fail(''); }
+  function edit() { setState('edit'); quote(undefined); setLoad(undefined); fail(''); }
+  function update(key:number, values:Partial<Pick<CalendarRow,'day'|'limit'>>) {
+    edit();
+    setRows(rows.map(r=>r.key===key?{...r,...values}:r));
+  }
   async function schedule() {
     if (!valid || pending.current || state === 'done') return;
     const publish = state === 'preview';
+    if (custom && (day < currentDay() || (publish && !load))) {
+      edit(); fail('Vuelve a comprobar los días y la carga disponible.'); return;
+    }
     if (publish && special && !budget) return;
     const cost = budget ? ' Empresa ' + usd(budget.companyCents) + ' de ' + usd(budget.limitCents) + ' disponibles.' : '';
     if (publish && !window.confirm('¿Publicar la versión ' + data.version + ' de ' + label + ' con ' + data.actions + ' tareas desde el ' + dayLabel + '?' + cost + ' El reparto quedará fijo.')) return;
@@ -42,34 +117,75 @@ function Release({id,data,start,end,special}:{id:string;data:ReviewSummary} & Re
     fail('');
     try {
       const r = await groupDraftAction({op:publish ? 'activate' : 'schedule',revision:{id,version:data.version},day,maximum,follow,
+        ...(custom ? {days, ...(publish ? {expected:load} : {})} : {}),
         ...(publish && budget ? {expectedBudget:budget} : {})});
-      if (!r.ok) { fail(r.message); setState('edit'); return; }
+      if (!r.ok) { edit(); fail(r.message); return; }
       if (!('count' in r) || r.count !== data.actions || r.published !== publish) throw Error();
+      if (custom && !publish) {
+        const preview = r.days;
+        if (!preview?.length || preview.reduce((sum,row)=>sum+row.assigned,0)!==r.count ||
+            !days.every(d=>preview.some(row=>row.day===d.day))) {
+          edit(); fail('No se pudo verificar la carga de todos los días. Comprueba la agenda otra vez.'); return;
+        }
+        setLoad(preview);
+      }
       if (!publish && special && !r.budget) { fail('No se pudo verificar el presupuesto. Comprueba la agenda de nuevo.'); return; }
       quote(r.budget);
       setState(publish ? 'done' : 'preview');
     } catch {
+      edit();
       fail('No llegó la confirmación. Antes de repetir, revisa la agenda y el estado de la Jugada.');
-      setState('edit');
     } finally { pending.current = false; setBusy(false); }
   }
   if (state === 'done') return <p role="status" className="text-emerald-200">Distribución cerrada · {data.actions} tareas. No se enviaron mensajes.</p>;
-  return <fieldset disabled={busy} className="flex flex-wrap items-end gap-3 border-t border-zinc-700 pt-3">
+  return <fieldset disabled={busy} aria-busy={busy} className="flex min-w-0 flex-wrap items-end gap-3 border-t border-zinc-700 pt-3">
     <legend className="text-sm font-semibold">{label} · Agenda por asesor</legend>
-    <label className="grid gap-1">{data.actions ? 'Primer día' : 'Inicio de observación'}
+    {!!customDays && data.actions>0 && <label className="grid w-full min-w-0 gap-1">Distribución de tareas
+      <select className={field} value={custom?'days':'auto'} onChange={e=>{
+        edit();
+        setChosen(e.target.value==='days');
+        if (!rows.length) setRows([{key:++sequence.current,day:firstDay>=firstAllowed?firstDay:firstAllowed,limit}]);
+      }}>
+        <option value="auto">Días consecutivos</option>
+        <option value="days">Elegir días y cupos</option>
+      </select>
+    </label>}
+    {custom ? <div className="w-full min-w-0 space-y-3">
+      <p className="text-xs text-zinc-300">Elige solo los días de reparto. El cupo de cada fecha es el máximo por asesor entre VIVO y Muérdeme. Las tareas se asignan en orden de fecha hasta agotar la lista.</p>
+      {rows.map((row,index)=><div key={row.key} className="grid min-w-0 grid-cols-1 items-end gap-2 rounded-xl bg-zinc-950 p-2 min-[440px]:grid-cols-[minmax(0,1fr)_5rem] sm:grid-cols-[1fr_7rem_auto]">
+        <label className="grid min-w-0 gap-1 text-xs">Día {index+1}
+          <input type="date" required className={field+' w-full'} min={firstAllowed} max={last}
+            value={row.day} onChange={e=>update(row.key,{day:e.target.value})}/>
+        </label>
+        <label className="grid min-w-0 gap-1 text-xs">Cupo <span className="sr-only">del día {index+1}</span>
+          <input type="number" required inputMode="numeric" min={1} max={500} step={1} className={field+' w-full'}
+            value={row.limit} onChange={e=>update(row.key,{limit:e.target.value})}/>
+        </label>
+        {rows.length>1 && <button type="button" className={button+' min-[440px]:col-span-2 sm:col-span-1'}
+          aria-label={'Quitar día '+(index+1)} onClick={()=>{edit();setRows(rows.filter(r=>r.key!==row.key));}}>Quitar día</button>}
+      </div>)}
+      <button type="button" className={button} disabled={rows.length>=availableDays} onClick={()=>{
+        edit();
+        setRows([...rows,{key:++sequence.current,day:'',limit:''}]);
+      }}>Añadir día</button>
+      {issue && <p role="status" className="text-xs text-amber-200">{issue}</p>}
+    </div> : <>
+    <label className="grid min-w-0 gap-1">{data.actions ? 'Primer día' : 'Inicio de observación'}
       <input type="date" className={field} value={day} min={start} max={end} onChange={e => {edit();select(e.target.value);}} />
     </label>
     {!!data.actions && <label className="grid gap-1">Máximo de tareas por asesor y día
       <input type="number" min={1} max={500} step={1} value={limit} className={field} onChange={e => {edit();change(e.target.value);}} />
     </label>}
+    </>}
     {menu && <p className="w-full text-xs">Contacto desde el miércoles de la tanda hasta el domingo a las 21 h, sin seguimiento. Canje desde el jueves de 17 a 21 h.</p>}
     {hasOffer && !menu && <label className="flex min-h-11 items-center gap-2">
       <input type="checkbox" checked={follow} onChange={e => {edit();toggle(e.target.checked);}} />
       Permitir seguimiento según la respuesta a la propuesta
     </label>}
     <p className="w-full text-xs text-zinc-300">Se descuenta la carga ya asignada en ambas marcas. El asesor puede adelantar tareas. El control conserva la atención habitual y queda fuera de la agenda.</p>
-    {state === 'preview' && <p role="status" className="w-full text-amber-200">{label} · {data.actions} tareas desde el {dayLabel}. Al confirmar se fija el reparto.</p>}
-    {state === 'preview' && budget && <section aria-label="Presupuesto de la tanda" className="w-full space-y-1 rounded-xl bg-sky-950/40 p-3 text-sm">
+    {state === 'preview' && valid && <p role="status" className="w-full text-amber-200">{label} · {data.actions} tareas desde el {dayLabel}. Al confirmar se fija el reparto.</p>}
+    {state === 'preview' && valid && custom && load && <LoadPreview rows={load} days={days} />}
+    {state === 'preview' && valid && budget && <section aria-label="Presupuesto de la tanda" className="w-full space-y-1 rounded-xl bg-sky-950/40 p-3 text-sm">
       <h4 className="font-semibold">Presupuesto si se usan todas las ofertas</h4>
       <p>{menu ? 'Costo adicional para Muérdeme' : 'Aporte de VIVO'} · {usd(budget.companyCents)} de {usd(budget.limitCents)} disponibles</p>
       {!menu && <p>Valor de los cheques · {usd(budget.valueCents)} · Aporte de asesores por cheques · {usd(budget.advisorCents)}</p>}
@@ -83,12 +199,13 @@ function Release({id,data,start,end,special}:{id:string;data:ReviewSummary} & Re
 }
 
 type Props = {
+  effectiveness?: boolean;
   reviewGroups?: boolean;
   products: PlayBenefit[];
   renderDefinition: (initial: GroupDraft | undefined, busy: boolean, submit: (input: SavePlayDraftInput) => void) => ReactNode;
 };
 
-export default function GroupDesigner({products, renderDefinition, reviewGroups}: Props) {
+export default function GroupDesigner({products, renderDefinition, reviewGroups, effectiveness}: Props) {
   const [review, setReview] = useState<{id:string; data:ReviewSummary;release?:ReleaseWindow;blocked?:string}>();
   const [draft, setDraft] = useState<GroupDraft>();
   const [list, setList] = useState<GroupHeader[]>();
@@ -182,6 +299,7 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
           <button className={button + ' block w-full text-left'} disabled={busy}
           onClick={() => { if (window.confirm('¿Abrir esta versión y descartar cambios sin guardar?')) void request({op:'get',id:item.id}, 'people'); }}>
           {item.name} · v{item.version}</button>
+          {effectiveness && <PlayEffectivenessPanel key={item.id+':'+item.version} target={{draft:item.id,version:item.version}} />}
           {reviewGroups && <button type="button" disabled={busy} className={button}
             onClick={() => void request({op:'review',revision:{id:item.id,version:item.version}},step)}>
             Revisar distribución guardada · v{item.version}</button>}

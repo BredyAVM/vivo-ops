@@ -1,5 +1,6 @@
 'use client';
 import PlayOriginPanel from './PlayOriginPanel';
+import PlayEffectivenessPanel from './PlayEffectivenessPanel';
 import type { PlayOrigin } from '@/lib/crm/play-origin';
 import { DEFAULT_GREETING } from '@/lib/crm/play-message';
 import GroupDesigner from './GroupDesigner';
@@ -165,6 +166,7 @@ export type PlayAmendment = {
 };
 
 export type MasterPlayMonitorSummary = {
+  effectivenessPlay?: number;
   origin?: PlayOrigin | null;
   totalMembers: number;
   pendingMembers: number;
@@ -219,6 +221,7 @@ type Props = {
   canPlan?: boolean;
   grouping?: boolean;
   reviewGroups?: boolean;
+  effectiveness?: boolean;
   today: string;
   roles: string[];
   plays: MasterPlay[];
@@ -1832,6 +1835,7 @@ function PlayMonitor({
         ))}
       </div>
       {summary.origin !== undefined && <PlayOriginPanel stats={summary.origin} />}
+      {summary.effectivenessPlay && <PlayEffectivenessPanel key={summary.effectivenessPlay} target={{play:summary.effectivenessPlay}} />}
       {summary.advisors.length > 0 ? (
         <div className="mt-4 overflow-x-auto rounded-xl border border-[#242433]">
           <table className="min-w-[1040px] w-full border-collapse text-left text-[10px]">
@@ -1937,6 +1941,7 @@ export default function MasterPlaysClient({
   canPlan,
   grouping,
   reviewGroups,
+  effectiveness,
   plays,
   selectedPlay,
   benefits,
@@ -2046,7 +2051,7 @@ export default function MasterPlaysClient({
   }
 
   if (canPlan && grouping && roles.includes('admin')) {
-    return <GroupDesigner reviewGroups={reviewGroups} products={benefits} renderDefinition={(initial, busy, submit) => (
+    return <GroupDesigner reviewGroups={reviewGroups} effectiveness={effectiveness} products={benefits} renderDefinition={(initial, busy, submit) => (
       <PlayDefinitionForm key={initial?.id ?? 'new'} play={null} groupMode initial={initial}
         plays={plays} benefits={benefits} historyProducts={historyProducts}
         activeAdvisors={activeAdvisors} busy={busy} onSubmit={submit} />

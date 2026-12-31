@@ -55,6 +55,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
 
   const params = (await searchParams) ?? {};
   const canPlan = process.env.VIVO_PLAY_GROUPS === '1' && ctx.roles.includes('admin');
+  const effectiveness = canPlan && process.env.VIVO_B6_EFFECTIVENESS === '1';
   const grouping = canPlan && params.create === '1' && params.groups === '1';
   if (params.groups === '1' && !grouping) notFound();
   const requestedPlayId = Math.max(0, Math.trunc(numberValue(params.play, 0)));
@@ -372,6 +373,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
         : 100 * operationalTotals.redeemedMembers / operationalTotals.totalMembers;
       monitorSummary = {
         origin,
+        effectivenessPlay:effectiveness && selectedPlay.rules.b6===true ? selectedPlay.id : undefined,
         totalMembers: operationalTotals.totalMembers,
         pendingMembers: operationalTotals.pendingMembers,
         contactedMembers: operationalTotals.contactedMembers,
@@ -518,6 +520,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
       canPlan={canPlan}
       grouping={grouping}
       reviewGroups={grouping && process.env.VIVO_B6_REVIEW === '1'}
+      effectiveness={effectiveness}
       plays={plays}
       selectedPlay={createMode ? null : selectedPlay}
       benefits={benefits}

@@ -5,6 +5,8 @@ import { createClient } from '@supabase/supabase-js';
 import { decodeMenuEditor } from '@/lib/brands/menu-model';
 import { searchMuerdemeOrderMenu,loadMuerdemeOrderMenu } from '@/lib/brands/order-menu-actions';
 import { bindDraftTerms } from '@/lib/crm/play-group-terms';
+import { scheduleDays, scheduleLoad, type ScheduleDay, type ScheduleLoad } from '@/lib/crm/play-schedule';
+export type { ScheduleDay, ScheduleLoad };
 import { reviewGroupDraft, type ReviewSummary } from '@/lib/crm/play-group-review';
 import { catalogMatches, prepareDistribution, type Brand, type GroupDraft, type GroupPlan, type GroupHeader, type Revision } from '@/lib/crm/play-group-plan';
 import { requireAdminContext, requireMasterOrAdminContext } from '@/lib/auth';
@@ -406,7 +408,7 @@ async function insertPlayBenefitUpgrades(
 
 
 export type ReleaseBudget = { companyCents:number; advisorCents:number; valueCents:number; limitCents:number };
-export type ReleaseWindow = { start:string; end:string; special?:boolean };
+export type ReleaseWindow = { start:string; end:string; special?:boolean; customDays?:boolean };
 const budgetError = 'Revisa el presupuesto de la empresa en la definición. Debe cubrir todas las ofertas y sus costos validados.';
 function checkedBudget(raw:unknown, cut:GroupDraft):ReleaseBudget {
   const b = raw as ReleaseBudget | null;
@@ -427,14 +429,15 @@ type GroupCommand =
   | { op: 'list' }
   | { op: 'get'; id: string }
   | { op: 'review'; revision: Revision }
-  | { op: 'schedule' | 'activate'; revision: Revision; day: string; maximum: number; follow: boolean; expectedBudget?: ReleaseBudget }
+  | { op: 'schedule' | 'activate'; revision: Revision; day: string; maximum: number; follow: boolean;
+      expectedBudget?: ReleaseBudget; days?: ScheduleDay[]; expected?: ScheduleLoad[] }
   | { op: 'preview'; input: SavePlayDraftInput; brand: Brand; revision?: Revision }
   | { op: 'save'; revision: Revision; excluded: number[]; plan: GroupPlan | null };
 
 export async function groupDraftAction(cmd: GroupCommand): Promise<
   { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] }
   | { ok: true; review: ReviewSummary; release?: ReleaseWindow; blocked?:string }
-  | { ok: true; count:number; published:boolean; budget?:ReleaseBudget } | { ok: false; message: string }
+  | { ok: true; count:number; published:boolean; budget?:ReleaseBudget; days?:ScheduleLoad[] } | { ok: false; message: string }
 > {
   if (process.env.VIVO_PLAY_GROUPS !== '1') return { ok: false, message: 'Los borradores de grupos están desactivados.' };
   const ctx = await requireAdminContext();
@@ -520,6 +523,13 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
       }
     }
     const release: ReleaseWindow = {start:cut.definition.startsOn,end:cut.definition.endsOn};
+    if (process.env.VIVO_B6_CUSTOM_DAYS === '1') {
+      release.customDays = true;
+      // B4 closes the agenda at midnight after the month that started the play.
+      const [year,month]=release.start.split('-').map(Number);
+      const lastDay=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+      if (release.end > lastDay) release.end = lastDay;
+    }
     if (special) release.special = true;
     const thursday = plan?.groups.find(g=>g.menuOffer)?.menuOffer?.weekStartsOn;
     if (thursday) {
@@ -551,9 +561,17 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
       // Acknowledgement only. The writer rechecks eligibility and computes the
       // costs inside the transaction. Replaying a closed batch stays idempotent.
       if (special && !preview) checkedBudget(cmd.expectedBudget,cut);
-      const {data,error} = await ctx.supabase.rpc('crm_b6_activate_v1',{
-        p_id:id,p_version:version,p_day:day,p_max:cmd.maximum,p_follow:cmd.follow,p_preview:preview,
-      });
+      const args = {p_id:id,p_version:version,p_day:day,p_max:cmd.maximum,p_follow:cmd.follow,p_preview:preview};
+      if ((cmd.days !== undefined && !release.customDays) ||
+          (cmd.expected !== undefined && (preview || cmd.days === undefined)))
+        throw Error('Actualiza el calendario y vuelve a revisar la distribución.');
+      const dates = cmd.days === undefined ? null : scheduleDays(cmd.days,release.start,release.end,day,cmd.maximum);
+      const expected = dates && !preview
+        ? scheduleLoad(cmd.expected,dates,cut.audience,plan,assignments)
+          .map(({day,advisor,used,max,assigned})=>({day,advisor,used,max,assigned})) : null;
+      const {data,error} = dates
+        ? await ctx.supabase.rpc('crm_b6_schedule_v2',{...args,p_days:dates,p_expected:expected})
+        : await ctx.supabase.rpc('crm_b6_activate_v1',args);
       if (error) {
         const reasons: Record<string,string> = {
           '42501':'La publicación requiere Administración y los módulos activos.',
@@ -561,6 +579,7 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
           P6003:'Hay un cruce o un cambio de elegibilidad. Vuelve a comprobar la lista.',
           P6004:'La distribución ya está cerrada. Revisa la agenda.',
           P6005:'La carga supera la vigencia. Revisa fecha, mes y máximo por día.',
+          P6010:'Cambió la carga de trabajo. Revisa la distribución otra vez antes de confirmar.',
           P6006:'Esta modalidad requiere validación antes de publicarse.',
           P6103:'Falta validar la oferta con las variantes y precios del menú de Muérdeme.',
           P6107:'La activación de estas ofertas aún no está habilitada en el sistema.',
@@ -573,12 +592,15 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
       if (data?.ok!==true || !Number.isSafeInteger(data.count) || data.count < 0 || (actions!==undefined && actions!==data.count))
         throw Error('No llegó una confirmación válida. Revisa la agenda.');
       const budget = preview && special ? checkedBudget(data.budget,cut) : undefined;
+      const days = preview && dates ? scheduleLoad(data.days,dates,cut.audience,plan,assignments) : undefined;
+      if (days && days.reduce((sum,row)=>sum+row.assigned,0) !== data.count)
+        throw Error('El total de tareas cambió. Vuelve a consultar el calendario.');
       if (!preview) {
         revalidatePath('/app/admin/jugadas');
         revalidatePath('/app/advisor/plays');
         revalidatePath('/app/advisor/tasks');
       }
-      return {ok:true,count:data.count,published:!preview,...(budget ? {budget} : {})};
+      return {ok:true,count:data.count,published:!preview,...(budget ? {budget} : {}),...(days ? {days} : {})};
     }
     const draft = await rpc<GroupDraft>({op:'save', id, version, excluded, plan, original, assignments});
     return {ok:true,draft};

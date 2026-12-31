@@ -9,6 +9,7 @@ import ts from 'typescript';
 import * as plans from '../../src/lib/crm/play-group-plan.ts';
 import * as review from '../../src/lib/crm/play-group-review.ts';
 import * as terms from '../../src/lib/crm/play-group-terms.ts';
+import * as schedule from '../../src/lib/crm/play-schedule.ts';
 
 // Real server action, draft checks, display and button handlers. Authentication,
 // PostgREST, catalog and React state transport are isolated in memory.
@@ -52,10 +53,12 @@ async function scenario(kind){
  const rpc=async(name,args)=>{
    lab.calls.push({name,...args});
    if(name==='crm_b6_review_v1')return {error:lab.summaryError,data:{...revision,brand,counts:Object.fromEntries(groups.map(g=>[g.id,cut.assignments.filter(a=>a.groupId===g.id).length]))}};
+   if(name==='crm_b6_schedule_v2')return {error:lab.error,data:{ok:true,count:lab.count,days:lab.loads,budget:ordinary?undefined:lab.budget}};
    assert.equal(name,'crm_b6_activate_v1');
    return {error:lab.error,data:{ok:true,count:lab.count,budget:ordinary?undefined:lab.budget}};
  };
  const actions=load('actions.ts',{
+  '@/lib/crm/play-schedule':schedule,
   'next/cache':{revalidatePath:path=>lab.invalidated.push(path)},
   '@supabase/supabase-js':{createClient:()=>priv},
   '@/lib/auth':{requireAdminContext:async()=>{if(!lab.admin)throw Error('Admin');return {user:{id:'admin'},supabase:{rpc}};}},
@@ -123,6 +126,45 @@ test('Admin · bloqueos de permisos, revisión, versión y activación selectiva
  plain.env.VIVO_B6_ORDER=plain.env.NEXT_PUBLIC_VIVO_B6_ORDER='0';
  assert((await plain.call('review')).release);
  assert((await plain.call('schedule')).ok);
+});
+test('Calendario · el servidor valida solo los días elegidos y las tareas visibles, nunca confía en etiquetas del navegador',async()=>{
+ const lab=await scenario('new_client');
+ const days=[{day:order.day,max:1},{day:'2027-01-08',max:8}];
+ lab.loads=days.map(d=>({...d,advisor:'test',used:0,assigned:1}));
+ assert.equal((await lab.call('schedule',{days})).ok,false);
+ lab.env.VIVO_B6_CUSTOM_DAYS='1';
+ assert.equal((await lab.call('review')).release.customDays,true);
+ const r=await lab.call('schedule',{days});
+ assert.ok(r.ok,r.message);
+ assert.deepEqual(r.days.map(d=>d.label),['Asesor','Asesor']);
+ assert.equal(lab.calls.at(-1).p_expected,null);
+ const expected=r.days.map(d=>({...d,label:'Falso'}));
+ assert.ok((await lab.call('activate',{days,expected,expectedBudget:r.budget})).published);
+ assert.deepEqual(JSON.parse(JSON.stringify(lab.calls.at(-1).p_expected)),lab.loads);
+ lab.error={code:'P6010'};
+ assert.match((await lab.call('activate',{days,expected,expectedBudget:r.budget})).message,/carga de trabajo/);
+});
+test('Calendario · la agenda termina al cierre del mes original aunque la vigencia sea mayor',async()=>{
+ const lab=await scenario('ordinary');
+ lab.cut.definition.endsOn='2027-02-09';
+ lab.env.VIVO_B6_CUSTOM_DAYS='1';
+ const r=await lab.call('review');
+ assert.equal(r.release.end,'2027-01-31');
+ assert.equal((await lab.call('schedule',{days:[{day:order.day,max:1},{day:'2027-02-02',max:8}]})).ok,false);
+});
+test('Calendario · impide publicar días inválidos, mezclar asesores y omitir la vista previa',async()=>{
+ const lab=await scenario('ordinary');
+ lab.env.VIVO_B6_CUSTOM_DAYS='1';
+ const first={day:order.day,max:8};
+ for (const days of [[],[first,first],[{...first,max:7}],[first,{...first,day:'2027-02-01'}],
+    [first,{...first,day:'2027-01-32'}],[first,{day:'2027-01-10',max:0}]]){
+   assert.equal((await lab.call('schedule',{days})).ok,false);
+ }
+ for (const expected of [undefined,[],[{...first,advisor:'otro',used:0,assigned:2}],
+    [{...first,advisor:'test',used:7,assigned:2}],[{...first,advisor:'test',used:1,assigned:1}]]) {
+   assert.equal((await lab.call('activate',{days:[first],expected})).ok,false);
+ }
+ assert.equal(lab.calls.filter(c=>c.name==='crm_b6_schedule_v2').length,0);
 });
 test('Admin · sin presupuesto verificado no se ofrece cerrar',async()=>{
  const lab=await scenario('reconnect');
