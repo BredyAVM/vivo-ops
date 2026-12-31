@@ -94,7 +94,8 @@ test('actual document toggles do not erase the form values or enable a document 
 test('client preload paths and all order writers share the non-destructive policy', () => {
   assert.match(composer, /setSelectedClient\(initialClient\);\s*applyClientProfile\(initialClient\)/);
   assert.match(composer, /setSelectedClient\(initialCrmContext.client\);\s*applyClientProfile\(initialCrmContext.client\)/);
-  assert.match(composer, /\.\.\.clientDocumentProfilePatch\(\{/);
+  // Logistics-only edits must never touch the client's commercial document profile.
+  assert.match(composer, /\.\.\.\(!logisticsOnly && clientDocumentProfilePatch\(\{\s*preserveClientCommercialProfile: Boolean\(selectedClient\),/);
   assert.equal((master.match(/\.\.\.clientDocumentProfilePatch\(input\)/g) ?? []).length, 2);
   assert.doesNotMatch(master, /billing_company_name: input.hasInvoice/);
   // The order's own document snapshot is still absent when it was not requested.

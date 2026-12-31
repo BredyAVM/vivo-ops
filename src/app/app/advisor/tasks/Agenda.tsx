@@ -110,7 +110,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
   }, [router, today]);
 
   function complete(task: Task) {
-    if (busy || lock.current || task.outreach || task.status !== 'open') return;
+    if (busy || lock.current || task.outreach || task.playStep || task.status !== 'open') return;
     if (!navigator.onLine) {
       setNotice({ ok: false, message: 'Sin conexión. Reconéctate y actualiza tus tareas antes de reintentar.' });
       return;
@@ -159,7 +159,9 @@ export default function Agenda({ data }: { data: AgendaData }) {
               {task.outreach.step === 'contact' ? 'Abrir saludo' : task.outreach.step === 'follow_up' ? 'Abrir seguimiento' : 'Abrir gestión'} →
             </Link>
           )}
-          {task.status === 'open' && !task.outreach &&
+          {task.status === 'open' && !task.outreach && task.playStep &&
+            <span className="text-xs text-amber-200">Gestión en pausa · Actualiza la agenda</span>}
+          {task.status === 'open' && !task.outreach && !task.playStep &&
             <button type="button" disabled={busy || !!saving} onClick={() => complete(task)}
               aria-label={'Marcar realizada · ' + task.title + ' · ' + brandNames[task.brand] + ' · ' + label(task.day)}
               className={'min-h-11 grow rounded-xl border border-[#786C23] bg-[#302C14] px-3 py-2 text-xs font-semibold text-[#FFE96E] hover:bg-[#443D16] sm:grow-0 ' + focus}>

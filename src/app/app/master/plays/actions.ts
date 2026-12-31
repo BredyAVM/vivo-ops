@@ -403,16 +403,19 @@ async function insertPlayBenefitUpgrades(
 }
 
 
-// Private planning only. Never feed this object into the operational play writer.
+// Only a saved revision can enter the native publisher. Never accept an audience from the browser.
 type GroupCommand =
   | { op: 'list' }
   | { op: 'get'; id: string }
   | { op: 'review'; revision: Revision }
+  | { op: 'schedule' | 'activate'; revision: Revision; day: string; maximum: number; follow: boolean }
   | { op: 'preview'; input: SavePlayDraftInput; brand: Brand; revision?: Revision }
   | { op: 'save'; revision: Revision; excluded: number[]; plan: GroupPlan | null };
 
 export async function groupDraftAction(cmd: GroupCommand): Promise<
-  { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] } | { ok: true; review: ReviewSummary } | { ok: false; message: string }
+  { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] }
+  | { ok: true; review: ReviewSummary; release?: { start:string; end:string } }
+  | { ok: true; count:number; published:boolean } | { ok: false; message: string }
 > {
   if (process.env.VIVO_PLAY_GROUPS !== '1') return { ok: false, message: 'Los borradores de grupos están desactivados.' };
   const ctx = await requireAdminContext();
@@ -458,12 +461,14 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
         id:revision?.id, version:revision?.version});
       return { ok:true, draft };
     }
-    if (cmd.op !== 'save' && cmd.op !== 'review') throw Error('Acción no disponible.');
-    if (cmd.op === 'review' && process.env.VIVO_B6_REVIEW !== '1') throw Error('Revisión no disponible.');
+    if (cmd.op !== 'save' && cmd.op !== 'review' && cmd.op !== 'schedule' && cmd.op !== 'activate') throw Error('Acción no disponible.');
+    if (cmd.op !== 'save' && process.env.VIVO_B6_REVIEW !== '1') throw Error('Revisión no disponible.');
+    if ((cmd.op === 'schedule' || cmd.op === 'activate') && process.env.VIVO_B6_ACTIVATE !== '1')
+      throw Error('La publicación de grupos está desactivada.');
     const {id, version} = cmd.revision;
     const cut = await rpc<GroupDraft>({op:'get', id});
     if (cut.version !== version) throw Error('Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.');
-    const {excluded,plan} = cmd.op === 'review' ? cut : cmd;
+    const {excluded,plan} = cmd.op === 'save' ? cmd : cut;
     const {original, assignments, products} = prepareDistribution(cut, excluded, plan);
     if (cut.definition.recurrenceMode === 'daily' && plan?.groups.some(g => g.coupon || g.benefits.length > 1))
       throw Error('La recurrencia diaria admite un solo beneficio por grupo y excluye los cupones de uso único.');
@@ -493,7 +498,38 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
       if (error?.code === 'P6003') throw Error('Cambió el público, un asesor o una preferencia. Vuelve a probar los filtros.');
       if (error?.code === 'P6002') throw Error('Revisa la marca y la vigencia del borrador.');
       if (error || !data) throw Error('No se pudo verificar esta versión. Actualiza los borradores.');
-      return {ok:true,review:reviewGroupDraft(cut,data,names).summary};
+      return {ok:true,review:reviewGroupDraft(cut,data,names).summary,
+        release:process.env.VIVO_B6_ACTIVATE === '1' ? {start:cut.definition.startsOn,end:cut.definition.endsOn} : undefined};
+    }
+    if (cmd.op === 'schedule' || cmd.op === 'activate') {
+      const day = dateKey(cmd.day, 'El primer día', true);
+      if (!plan || day < cut.definition.startsOn || day > cut.definition.endsOn ||
+        !Number.isInteger(cmd.maximum) || cmd.maximum < 1 || cmd.maximum > 500 || typeof cmd.follow !== 'boolean')
+        throw Error('Revisa el primer día y la cantidad de tareas por asesor.');
+      const preview = cmd.op === 'schedule';
+      const {data,error} = await ctx.supabase.rpc('crm_b6_activate_v1',{
+        p_id:id,p_version:version,p_day:day,p_max:cmd.maximum,p_follow:cmd.follow,p_preview:preview,
+      });
+      if (error) {
+        const reasons: Record<string,string> = {
+          '42501':'La publicación requiere Administración y los módulos activos.',
+          P6001:'Actualiza la versión del borrador.', P6002:'Verifica marca y vigencia.',
+          P6003:'Hay un cruce o un cambio de elegibilidad. Vuelve a comprobar la lista.',
+          P6004:'La distribución ya está cerrada. Revisa la agenda.',
+          P6005:'La carga supera la vigencia. Revisa fecha, mes y máximo por día.',
+          P6006:'Esta modalidad requiere validación antes de publicarse.',
+          P6103:'Falta validar la oferta con las variantes y precios del menú de Muérdeme.',
+        };
+        throw Error(reasons[error.code] || 'Revisa el estado del reparto antes de reintentar.');
+      }
+      if (!data?.ok || !Number.isSafeInteger(data.count) || data.count < 0)
+        throw Error('No llegó una confirmación válida. Revisa la agenda.');
+      if (!preview) {
+        revalidatePath('/app/admin/jugadas');
+        revalidatePath('/app/advisor/plays');
+        revalidatePath('/app/advisor/tasks');
+      }
+      return {ok:true,count:data.count,published:!preview};
     }
     const draft = await rpc<GroupDraft>({op:'save', id, version, excluded, plan, original, assignments});
     return {ok:true,draft};

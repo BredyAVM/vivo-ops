@@ -1,7 +1,19 @@
 import type { Work } from '@/app/app/advisor/plays/AgendaResponse';
 
-// Scoped to the local exercise. Never derive a member's modality from greetings,
-// benefit presence, tasks, query params or the advisor's current filter.
+// Only the published rules and B4 membership may specify a treatment.
+// Never derive it from a greeting, the existence of a gift, a URL or a filter.
+export function playTreatment(rules: Record<string, unknown> | null | undefined) {
+  if (!rules || !('b6' in rules || 'b6_brand' in rules || 'b6_contact_only' in rules)) return null;
+  const { b6, b6_brand: brand, b6_contact_only: contactOnly } = rules;
+  if (b6 !== true || (brand !== 'vivo' && brand !== 'muerdeme') || typeof contactOnly !== 'boolean') return false;
+  return { brand, contactOnly } as const;
+}
+
+export function matchesTreatment(treatment: ReturnType<typeof playTreatment>, work?: Work) {
+  if (treatment === null) return !work?.brand && !work?.groupMessage;
+  return !!treatment && !!work?.groupMessage && treatment.brand === work.brand && treatment.contactOnly === work.contactOnly;
+}
+
 export function decodeWork(value: unknown, members: number[]): Map<number, Work> | null {
   if (!Array.isArray(value)) return null;
   const valid = new Set(members);
@@ -14,8 +26,12 @@ export function decodeWork(value: unknown, members: number[]): Map<number, Work>
       (row.response !== null && !['silent','interested','later','date','declined','unavailable'].includes(row.response)) ||
       (row.contactOnly && row.allowFollow) ||
       (row.day && (!row.initialDone || row.closed || !row.allowFollow))) return null;
-    const {version,contactOnly,initialDone,allowFollow,day,suggested,response,closed} = row;
-    result.set(row.member, {version,contactOnly,initialDone,allowFollow,day,suggested,response,closed});
+    const {version,contactOnly,initialDone,allowFollow,day,suggested,response,closed,brand,groupMessage} = row;
+    if ((brand != null || groupMessage != null) &&
+      ((brand !== 'vivo' && brand !== 'muerdeme') || typeof groupMessage !== 'string' ||
+       groupMessage.length > 6000 || !groupMessage.trim() || (contactOnly && /\{beneficio\}|\[beneficio\]/i.test(groupMessage)))) return null;
+    result.set(row.member, {version,contactOnly,initialDone,allowFollow,day,suggested,response,closed,
+      ...(brand ? {brand,groupMessage} : {})});
   }
   return result;
 }

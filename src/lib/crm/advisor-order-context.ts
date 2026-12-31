@@ -1,5 +1,6 @@
 import 'server-only';
 import { readCrmCoupon, isCouponCatalogProduct } from './coupon';
+import { canOfferGroupBenefit, canUseGroupProduct } from './play-group-benefit';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isPlayOrderAvailableAt, allowsCrmCatalogProduct } from '@/lib/crm/play-order';
@@ -69,6 +70,8 @@ async function loadCrmOrderContext({
   const activeMember = (memberRows ?? []).find((candidate) => {
     const play = firstRelated(candidate.play as RelatedRow);
     if (play && reservedIds.has(Number(candidate.id)) && ['active', 'paused', 'closed'].includes(String(play.status))) return true;
+    // A greeting must never hide an earlier, still valid benefit for this client.
+    if (!canOfferGroupBenefit(play?.rules_snapshot as Record<string, unknown> | null)) return false;
     return Boolean(play) && (candidate.benefit_status === 'available' || play?.benefit_recurrence_mode === 'daily') && isPlayOrderAvailableAt({
       status: String(play?.status ?? ''),
       startsAt: play?.starts_at == null ? null : String(play.starts_at),
@@ -83,6 +86,8 @@ async function loadCrmOrderContext({
   const activePlayId = Number(play?.id ?? 0);
   const activeMemberId = Number(activeMember.id ?? 0);
   if (!play || !client || activePlayId <= 0 || activeMemberId <= 0) return null;
+  const rules = play.rules_snapshot as Record<string, unknown> | null;
+  const preserveReservation = reservedIds.has(activeMemberId);
   const coupon = readCrmCoupon(play.rules_snapshot as Record<string, unknown> | null);
   if (coupon) {
     const { error } = await supabase.rpc('crm_sync_coupon_options_v1', { p_play_id: activePlayId });
@@ -125,6 +130,8 @@ async function loadCrmOrderContext({
 
   const upgradesByBenefit = new Map<number, AdvisorCrmOrderContext['benefits'][number]['upgrades']>();
   for (const row of upgradeRows ?? []) {
+    // B5 currently saves no upgrade references. Never suggest an unsaved alternative.
+    if (rules?.b6 === true && !preserveReservation) continue;
     const product = firstRelated(row.product as RelatedRow);
     if (!product || product.is_active === false || !allowsCrmCatalogProduct({ extra_fields: product.extra_fields as Record<string, unknown> | null })) continue;
     const benefitId = Number(row.play_benefit_id);
@@ -142,6 +149,7 @@ async function loadCrmOrderContext({
 
   const benefits = (optionRows ?? []).flatMap((option) => {
     const product = firstRelated(option.product as RelatedRow);
+    if (!preserveReservation && !canUseGroupProduct(rules, product?.extra_fields as Record<string, unknown> | null)) return [];
     if (!product || product.is_active === false || !allowsCrmCatalogProduct({ extra_fields: product.extra_fields as Record<string, unknown> | null })) return [];
     if (coupon && !isCouponCatalogProduct(product as { name?: string; sku?: string; type?: string; inventory_group?: string; is_active?: boolean }, coupon.families)) return [];
     const optionId = Number(option.id);

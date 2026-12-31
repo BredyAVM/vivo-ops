@@ -136,6 +136,7 @@ test('La ficha no ofrece otro pedido con reserva o con conversación ya vinculad
 });
 
 test('Página de cartera sin Jugada conserva Crear pedido y solo muestra la opción al asesor con la función encendida', async () => {
+  const playWork = await import('../../src/lib/daily-tasks/play-work.ts');
   const data = { client: {}, metrics: {}, classification: {}, recent_activity: [], pending_orders: [] };
   const roles = ['advisor'];
   const env = {};
@@ -152,6 +153,7 @@ test('Página de cartera sin Jugada conserva Crear pedido y solo muestra la opci
   const common = { 'react/jsx-runtime': jsx, react: React, 'next/link': { default: 'a' } };
   const View = load(component, { ...common, './actions': {} }).default;
   const Page = load(compile('../../app/app/advisor/clients/[id]/page.tsx'), {
+    '@/lib/daily-tasks/play-work': playWork,
     ...common, '@/lib/auth': { getAuthContext: async () => ({ roles, user: { id: 'a' }, supabase }) },
     '@/lib/phone/normalize-phone': { normalizePhoneDetailed: () => ({}) },
     '@/components/first-contact/FirstContact': { default: View },

@@ -91,7 +91,10 @@ export function decodeAgenda(
     if (status === 'done' ? !doneDay || !doneAt || !Number.isFinite(Date.parse(doneAt))
       : doneDay !== null || doneAt !== null) return null;
     const playStep = row.playStep;
-    if (playStep !== undefined && (brand !== 'vivo' || kind !== 'followup' ||
+    // Legacy play tasks are VIVO only. B6 confirms the source brand separately
+    // from the task. Never route a mixed or incomplete link to the advisor.
+    if (row.playBrand !== undefined && (row.playBrand !== brand || playStep === undefined)) return null;
+    if (playStep !== undefined && ((brand !== 'vivo' && row.playBrand !== brand) || kind !== 'followup' ||
         (playStep !== 'launched' && playStep !== 'contact' && playStep !== 'follow_up'))) return null;
     let outreach: Task['outreach'];
     if (row.outreach != null) {
@@ -100,7 +103,7 @@ export function decodeAgenda(
       if (typeof play !== 'number' || !Number.isSafeInteger(play) || play <= 0 ||
           typeof member !== 'number' || !Number.isSafeInteger(member) || member <= 0 ||
           (step !== 'contact' && step !== 'launched' && step !== 'follow_up')) return null;
-      if (brand !== 'vivo' || status !== 'open' || (playStep && playStep !== step)) return null;
+      if ((brand !== 'vivo' && row.playBrand !== brand) || status !== 'open' || (playStep && playStep !== step)) return null;
       outreach = { play, member, step };
     }
     ids.add(id);

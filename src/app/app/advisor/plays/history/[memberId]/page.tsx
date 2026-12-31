@@ -6,8 +6,10 @@ import { ADVISOR_PUBLISHED_PLAY_STATUSES, advisorPlayMonth, advisorPlaysHref, re
 import { workflowPresentation } from '@/lib/crm/play-member-presentation';
 import { playValidityLabel } from '@/lib/crm/play-conditions';
 import PlayConditionsCard from '../../PlayConditionsCard';
+import { playTreatment } from '@/lib/daily-tasks/play-work';
 
 type Play = {
+  rules_snapshot: Record<string, unknown> | null;
   id: number; name: string; status: string; starts_at: string | null; ends_at: string | null;
   description: string | null; advisor_guidance: string | null; message_template: string | null;
   benefit_selection_mode: 'single' | 'multiple'; purchase_requirement_mode: 'none' | 'minimum_order';
@@ -40,7 +42,7 @@ export default async function AdvisorPlayHistoryMemberPage({ params, searchParam
     first_purchase_on, last_purchase_on, last_gift_on, contacted_at, responded_at, play_launched_at,
     contact_attempt_count, next_follow_up_at, last_note, eligibility_reasons,
     client:clients(full_name),
-    play:crm_plays(id, name, status, starts_at, ends_at, description, advisor_guidance, message_template,
+    play:crm_plays(id, name, status, starts_at, ends_at, description, advisor_guidance, message_template, rules_snapshot,
       benefit_selection_mode, purchase_requirement_mode, minimum_order_amount_usd, benefit_recurrence_mode, benefit_fulfillment)
   `).eq('id', memberId).eq('advisor_id_snapshot', ctx.user.id).maybeSingle();
   const member = result.data as unknown as Member | null;
@@ -48,6 +50,8 @@ export default async function AdvisorPlayHistoryMemberPage({ params, searchParam
   if (result.error || !member || !play || !ADVISOR_PUBLISHED_PLAY_STATUSES.includes(play.status)) {
     return <EmptyBlock title="No pudimos abrir esta participación" detail="Solo puedes consultar clientes de jugadas publicadas que fueron asignados a ti." href="/app/advisor/plays" cta="Mis jugadas" />;
   }
+  const treatment = playTreatment(play.rules_snapshot);
+  const contactOnly = treatment === false || treatment?.contactOnly;
   const [events, benefits, redemptions] = await Promise.all([
     readAdvisorPlayPages<Event>((from, to) => ctx.supabase.from('crm_play_member_events')
       .select('id,event_type,note,created_at,channel').eq('play_member_id', memberId)
@@ -76,15 +80,18 @@ export default async function AdvisorPlayHistoryMemberPage({ params, searchParam
     <header className="space-y-1">
       <StatusBadge label="Histórica · solo consulta" tone="neutral" />
       <h1 className="text-lg font-semibold text-[#F5F7FB]">{one(member.client)?.full_name || 'Cliente'}</h1>
-      <p className="text-xs text-[#AAB2C5]">{play.name} · {playValidityLabel(play)}</p>
+      <p className="text-xs text-[#AAB2C5]">{play.name} · {contactOnly && 'Solo contacto · '}{playValidityLabel(play)}</p>
       <p className="text-[11px] text-[#8B93A7]">Esta vista conserva los datos de la jugada. No registra contactos ni reactiva obsequios.</p>
     </header>
     <SectionCard title="Resultado guardado" action={<StatusBadge label={presentation.label} tone="neutral" />}>
       <dl className="grid grid-cols-2 gap-3 text-xs text-[#AAB2C5]">
         {[
           ['Contacto', stamp(member.contacted_at)], ['Respondió', stamp(member.responded_at)],
-          ['Propuesta lanzada', stamp(member.play_launched_at)], ['Intentos', String(member.contact_attempt_count || 0)],
-          ['Próximo seguimiento registrado', stamp(member.next_follow_up_at)], ['Beneficio', member.benefit_status === 'redeemed' ? 'Entregado' : member.benefit_status === 'reserved' ? 'Reservado en pedido' : 'Sin entrega registrada'],
+          ['Intentos', String(member.contact_attempt_count || 0)],
+          ...contactOnly ? [] : [
+            ['Propuesta lanzada', stamp(member.play_launched_at)], ['Próximo seguimiento registrado', stamp(member.next_follow_up_at)],
+            ['Beneficio', member.benefit_status === 'redeemed' ? 'Entregado' : member.benefit_status === 'reserved' ? 'Reservado en pedido' : 'Sin entrega registrada'],
+          ],
         ].map(([label, value]) => <div key={label}><dt className="text-[#747E91]">{label}</dt><dd className="mt-1">{value}</dd></div>)}
       </dl>
     </SectionCard>
@@ -97,20 +104,20 @@ export default async function AdvisorPlayHistoryMemberPage({ params, searchParam
       </dl>
       {member.eligibility_reasons?.length ? <p className="mt-3 text-xs text-[#8B93A7]">{member.eligibility_reasons.join(' · ')}</p> : null}
     </SectionCard>
-    <PlayConditionsCard play={play} benefits={benefitOptions} defaultOpen={false} />
-    {benefits.error ? <p role="alert" className="text-xs text-amber-200">No se pudieron cargar las condiciones completas. Intenta de nuevo.</p> : null}
-    <details className="rounded-xl border border-[#232632] p-3 text-xs text-[#AAB2C5]">
+    {!contactOnly && <PlayConditionsCard play={play} benefits={benefitOptions} defaultOpen={false} />}
+    {!contactOnly && benefits.error ? <p role="alert" className="text-xs text-amber-200">No se pudieron cargar las condiciones completas. Intenta de nuevo.</p> : null}
+    {!contactOnly && <details className="rounded-xl border border-[#232632] p-3 text-xs text-[#AAB2C5]">
       <summary className="cursor-pointer">Descripción y mensaje de la jugada</summary>
       <p className="mt-3 whitespace-pre-line">{play.description}</p>
       <p className="mt-3 whitespace-pre-line">{play.advisor_guidance}</p>
       <p className="mt-3 whitespace-pre-line">{play.message_template || 'Sin mensaje guardado.'}</p>
-    </details>
-    <SectionCard title="Beneficios y pedidos vinculados">
+    </details>}
+    {!contactOnly && <SectionCard title="Beneficios y pedidos vinculados">
       {redemptions.error ? <p>No se pudo cargar este historial.</p> : redemptions.data.length === 0 ? <p className="text-xs text-[#8B93A7]">Sin aplicaciones registradas.</p> : redemptions.data.map(row => <div key={row.id} className="border-b border-[#232632] py-2 text-xs text-[#AAB2C5]">
         <Link href={`/app/advisor/orders/${row.order_id}`} className="text-[#F7DA66]">Pedido #{row.order_id}</Link> · {row.quantity} × {one(row.product)?.name || 'Beneficio'}
         <p className="mt-1">{row.status === 'redeemed' ? 'Entregado' : row.status === 'reserved' ? 'Reservado' : 'Anulado'} · {stamp(row.redeemed_at || row.created_at)}{row.status === 'redeemed' ? ` · Cargo asesor ${money(row.advisor_charge_usd)}` : ''}</p>
       </div>)}
-    </SectionCard>
+    </SectionCard>}
     <SectionCard title="Historial de seguimiento">
       {events.error ? <p>No se pudo cargar el seguimiento.</p> : events.data.length === 0 ? <p className="text-xs text-[#8B93A7]">Sin movimientos registrados.</p> : events.data.map(event => <article key={event.id} className="border-b border-[#232632] py-2 text-xs text-[#AAB2C5]">
         <p>{eventLabel[event.event_type] || event.event_type} · {stamp(event.created_at)}</p>

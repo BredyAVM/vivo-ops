@@ -1,4 +1,4 @@
-import { decodeWork } from '@/lib/daily-tasks/play-work';
+import { decodeWork, matchesTreatment, playTreatment } from '@/lib/daily-tasks/play-work';
 import Link from 'next/link';
 import { allowedOutreach } from '@/lib/crm/preference-outreach';
 import { getAuthContext } from '@/lib/auth';
@@ -351,6 +351,12 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
 
   const interactive = !isHistorical && selectedPlay.status === 'active'
     && (!selectedPlay.starts_at || Date.parse(selectedPlay.starts_at) <= requestNow.getTime());
+  const treatment = playTreatment(selectedPlay.rules_snapshot);
+  const agendaEnabled = process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1';
+  if (treatment === false || (interactive && treatment && (!agendaEnabled || !ctx.roles.includes('advisor')))) {
+    return <EmptyBlock title="Gestión en pausa" detail="Actualiza tu agenda. La atención habitual sigue disponible." />;
+  }
+  const contactOnly = treatment?.contactOnly === true;
   const [membersResult, benefitOptionsResult, benefitUpgradesResult, purchases] = await Promise.all([
     readAdvisorPlayPages<MemberRow>((from, to) => ctx.supabase
       .from('crm_play_members')
@@ -381,7 +387,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       .eq('play_id', Number(selectedPlay.id))
       .order('sort_order', { ascending: true })
       .order('id', { ascending: true }),
-    interactive && selectedPlay.starts_at ? readAdvisorPlayPages<{ id: number; client_id: number; created_at: string }>((from, to) => ctx.supabase
+    interactive && !treatment && selectedPlay.starts_at ? readAdvisorPlayPages<{ id: number; client_id: number; created_at: string }>((from, to) => ctx.supabase
       .from('orders').select('id,client_id,created_at')
       .eq('attributed_advisor_id', ctx.user.id).eq('status', 'delivered').gt('total_usd', 0)
       .gte('created_at', selectedPlay.starts_at).lt('created_at', requestNow.toISOString())
@@ -391,6 +397,9 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
 
   if (membersResult.error) console.error('Unable to load advisor CRM play members', membersResult.error.message);
   const allMembers = (membersResult.data ?? []) as unknown as MemberRow[];
+  if (query.focusMember && !allMembers.some(m => Number(m.id) === Number(query.focusMember))) {
+    return <EmptyBlock title="Esta tarea ya no está disponible" detail="Actualiza tu agenda antes de continuar." />;
+  }
   const latestRequest = (member: MemberRow) => (member.no_apply ?? []).reduce<MemberRow['no_apply'][number] | null>(
     (latest, request) => !latest || Number(request.id) > Number(latest.id) ? request : latest, null);
   const members = isHistorical ? allMembers : allMembers.filter(isEvaluablePlayMember);
@@ -428,13 +437,18 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const latestPurchase = new Map<number, {id: number; created_at: string}>();
   for (const order of purchases.data) if (!latestPurchase.has(Number(order.client_id))) latestPurchase.set(Number(order.client_id), order);
   const coupon = readCrmCoupon(selectedPlay.rules_snapshot);
+  if (treatment && interactive && (benefitOptionsResult.error ||
+    (contactOnly ? !!coupon || benefitOptions.length > 0 :
+      !coupon && (!benefitOptions.length || benefitOptions.some(b => b.name === 'Beneficio' || b.quantity <= 0))))) {
+    return <EmptyBlock title="No pudimos verificar las condiciones" detail="Actualiza la lista antes de contactar." />;
+  }
   const checkPreferences = interactive && process.env.VIVO_CRM_PREFERENCES === '1';
   const allowed = checkPreferences ? await allowedOutreach(allMembers.map(m => Number(m.id)), async batch => {
     const { data, error } = await ctx.supabase.rpc('crm_preference_list_v1', { p_members: batch });
     return error ? null : data;
   }) : null;
   const work: ReturnType<typeof decodeWork> = new Map();
-  if (interactive && process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1') {
+  if (interactive && agendaEnabled) {
     const ids = allMembers.map(m => Number(m.id));
     for (let i = 0; i < ids.length; i += 250) {
       const batch = ids.slice(i, i + 250);
@@ -454,17 +468,20 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       const ordinary = latestPurchase.get(Number(m.client_id));
       const since = m.contacted_at || m.play_launched_at;
       const ordinaryId = ordinary && since && Date.parse(ordinary.created_at) >= Date.parse(since) ? ordinary.id : null;
+      const state = work.get(Number(m.id));
+      const restricted = (checkPreferences && !allowed?.has(Number(m.id))) || !matchesTreatment(treatment, state)
+        || (!!treatment && !contactOnly && !coupon && !options.length);
       return {
-        work: work?.get(Number(m.id)),
+        work: restricted && state?.groupMessage ? undefined : state,
         id: Number(m.id), clientId: Number(m.client_id), name: client?.full_name?.trim() || 'Cliente sin nombre',
-        restricted: checkPreferences && !allowed?.has(Number(m.id)),
-        phone: checkPreferences && !allowed?.has(Number(m.id)) ? null : normalizePhoneDetailed(client?.phone ?? null).e164?.slice(1) || null,
+        restricted,
+        phone: restricted ? null : normalizePhoneDetailed(client?.phone ?? null).e164?.slice(1) || null,
         contacted_at: m.contacted_at, responded_at: m.responded_at, play_launched_at: m.play_launched_at,
         benefit_status: linked?.status || m.benefit_status, workflow_status: m.workflow_status,
         next_follow_up_at: m.next_follow_up_at, purchases: numberValue(m.purchase_count),
         days: m.days_since_last_purchase == null ? null : numberValue(m.days_since_last_purchase), request: latestRequest(m)?.status ?? null, due: isDue(m, now),
         orderId: linked ? Number(linked.order_id) : ordinaryId,
-        benefit: coupon?.label || options.map(o => o.quantity + ' × ' + o.name).join(selectedPlay.benefit_selection_mode === 'multiple' ? ' y ' : ' o ') || 'tu beneficio',
+        benefit: contactOnly ? '' : coupon?.label || options.map(o => o.quantity + ' × ' + o.name).join(selectedPlay.benefit_selection_mode === 'multiple' ? ' y ' : ' o ') || 'tu beneficio',
       };
     }) : [];
   const pendingCount = members.filter((member) => member.benefit_status !== 'redeemed' && !member.contacted_at).length;
@@ -521,11 +538,11 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-[#F5F7FB]">{selectedPlay.name}</h2>
             <p className="mt-0.5 truncate text-[10px] text-[#747E91]">
-              {playValidityLabel(selectedPlay)}
+              {treatment && (treatment.brand === 'vivo' ? 'VIVO Fritos · ' : 'Muérdeme · ')}{playValidityLabel(selectedPlay)}
             </p>
           </div>
           <div className="max-w-[52%] truncate rounded-full border border-[#564511] bg-[#2A2209] px-2.5 py-1 text-right text-[10px] font-medium text-[#F7DA66]">
-            {coupon ? coupon.label : benefitOptions.length === 1
+            {contactOnly ? 'Solo contacto' : coupon ? coupon.label : benefitOptions.length === 1
               ? `${benefitOptions[0]?.quantity.toLocaleString('es-VE')} × ${benefitOptions[0]?.name}`
               : selectedPlay.benefit_selection_mode === 'multiple'
                 ? `${benefitOptions.length} opciones · uno o varios`
@@ -533,11 +550,11 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
           </div>
         </div>
         <p className="mt-2 line-clamp-2 text-[10px] leading-4 text-[#AAB2C5]">
-          {selectedPlay.description?.trim() || 'Reconocimiento preparado para este grupo de clientes.'}
+          {contactOnly ? 'Envía el saludo y confirma solo cuando lo hayas enviado.' : selectedPlay.description?.trim() || 'Reconocimiento preparado para este grupo de clientes.'}
         </p>
-        <div className="mt-2">
+        {!contactOnly && <div className="mt-2">
           <PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} />
-        </div>
+        </div>}
 
         <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
           <details className="group rounded-[10px] border border-[#2A3040] bg-[#0D1017] open:border-[#3B4355] sm:open:col-span-2">
@@ -563,7 +580,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
               <span className="text-[#747E91] transition group-open:rotate-180" aria-hidden="true">⌄</span>
             </summary>
             <p className="whitespace-pre-line border-t border-[#232632] px-2.5 py-2 text-[9px] leading-4 text-[#B7BECC]">
-              {selectedPlay.advisor_guidance?.trim() || 'Realiza un contacto cercano y presenta el beneficio según la indicación de la jugada.'}
+              {contactOnly ? 'Mantén una conversación cercana. Esta gestión termina al confirmar el contacto.' : selectedPlay.advisor_guidance?.trim() || 'Realiza un contacto cercano y presenta el beneficio según la indicación de la jugada.'}
             </p>
           </details>
         </div>
@@ -573,19 +590,20 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
         {purchases.error && <p className="text-xs text-amber-200">No se pudieron consultar compras sin canje.</p>}
         {checkPreferences && allowed === null && <p role="alert" className="text-xs text-amber-200">No se pudieron verificar las preferencias. Actualiza antes de contactar.</p>}
         <PlayContactList focusMember={Number(query.focusMember) || undefined} checkPreferences={checkPreferences} key={String(selectedPlay.id) + '-' + String(Number(query.focusMember) || 0)} rows={outreach} initialView={view} href={currentHref}
-          greeting={selectedPlay.greeting_template} proposal={selectedPlay.message_template}
+          contactOnly={contactOnly} grouped={!!treatment}
+          greeting={contactOnly ? null : selectedPlay.greeting_template} proposal={treatment ? null : selectedPlay.message_template}
           advisor={String(ctx.user.user_metadata?.full_name || ctx.user.user_metadata?.name || 'tu asesor')}
           validity={playLastDayLabel(selectedPlay.ends_at)} endsAt={selectedPlay.ends_at} daily={selectedPlay.benefit_recurrence_mode === 'daily'} />
       </> : <>
       <div className="grid grid-cols-4 gap-1.5">
         <CompactStat label="Total" value={members.length} />
         <CompactStat label="Pendientes" value={pendingCount} />
-        <CompactStat label="Lanzadas" value={launchedCount} />
-        <CompactStat label="Aplicados" value={convertedCount} />
+        {contactOnly ? <CompactStat label="Saludados" value={contactedCount} /> : <CompactStat label="Lanzadas" value={launchedCount} />}
+        {contactOnly ? <CompactStat label="Respondieron" value={respondedCount} /> : <CompactStat label="Aplicados" value={convertedCount} />}
       </div>
 
       <nav aria-label="Filtrar clientes de la jugada" className="flex gap-1.5 overflow-x-auto pb-0.5">
-        {filters.map((filter) => {
+        {filters.filter(filter => !contactOnly || !['launched','converted','follow_up'].includes(filter.value)).map((filter) => {
           const active = filter.value === view;
           return (
             <Link

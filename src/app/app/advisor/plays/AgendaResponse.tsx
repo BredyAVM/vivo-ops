@@ -3,6 +3,8 @@
 import { useState } from 'react';
 
 export type Work = {
+  brand?: 'vivo' | 'muerdeme';
+  groupMessage?: string;
   version: number;
   contactOnly: boolean;
   initialDone: boolean;

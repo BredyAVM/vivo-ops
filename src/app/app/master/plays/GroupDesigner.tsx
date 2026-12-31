@@ -12,6 +12,60 @@ const card = 'space-y-3 rounded-2xl border border-[#30303B] bg-[#121218] p-4';
 const button = 'min-h-11 rounded-lg border border-[#40404D] px-3 text-xs hover:border-yellow-300 disabled:opacity-40';
 const primary = button + ' bg-[#FFFF00] text-black font-semibold';
 const field = 'min-h-11 min-w-0 rounded-lg border border-[#40404D] bg-[#0B0B0D] px-3 text-sm';
+
+function Release({id,data,start,end}:{id:string;data:ReviewSummary;start:string;end:string}) {
+  const [day,select] = useState(start);
+  const [limit,change] = useState('');
+  const [follow,toggle] = useState(false);
+  const [state,setState] = useState<'edit'|'preview'|'done'>('edit');
+  const [error,fail] = useState('');
+  const [busy,setBusy] = useState(false);
+  const pending = useRef(false);
+  const hasOffer = data.groups.some(g => g.kind === 'benefit' && g.count > 0);
+  const label = data.brand === 'muerdeme' ? 'Muérdeme' : 'VIVO Fritos';
+  const dayLabel = day.split('-').reverse().join('/');
+  const maximum = data.actions ? Number(limit) : 1;
+  const valid = day >= start && day <= end && Number.isInteger(maximum) && maximum >= 1 && maximum <= 500;
+  function edit() { setState('edit'); fail(''); }
+  async function schedule() {
+    if (!valid || pending.current || state === 'done') return;
+    const publish = state === 'preview';
+    if (publish && !window.confirm('¿Publicar la versión ' + data.version + ' de ' + label + ' con ' + data.actions + ' tareas desde el ' + dayLabel + '? El reparto quedará fijo.')) return;
+    pending.current = true;
+    setBusy(true);
+    fail('');
+    try {
+      const r = await groupDraftAction({op:publish ? 'activate' : 'schedule',revision:{id,version:data.version},day,maximum,follow});
+      if (!r.ok) { fail(r.message); setState('edit'); return; }
+      if (!('count' in r) || r.count !== data.actions || r.published !== publish) throw Error();
+      setState(publish ? 'done' : 'preview');
+    } catch {
+      fail('No llegó la confirmación. Antes de repetir, revisa la agenda y el estado de la Jugada.');
+      setState('edit');
+    } finally { pending.current = false; setBusy(false); }
+  }
+  if (state === 'done') return <p role="status" className="text-emerald-200">Distribución cerrada · {data.actions} tareas. No se enviaron mensajes.</p>;
+  return <fieldset disabled={busy} className="flex flex-wrap items-end gap-3 border-t border-zinc-700 pt-3">
+    <legend className="text-sm font-semibold">{label} · Agenda por asesor</legend>
+    <label className="grid gap-1">{data.actions ? 'Primer día' : 'Inicio de observación'}
+      <input type="date" className={field} value={day} min={start} max={end} onChange={e => {edit();select(e.target.value);}} />
+    </label>
+    {!!data.actions && <label className="grid gap-1">Máximo de tareas por asesor y día
+      <input type="number" min={1} max={500} step={1} value={limit} className={field} onChange={e => {edit();change(e.target.value);}} />
+    </label>}
+    {hasOffer && <label className="flex min-h-11 items-center gap-2">
+      <input type="checkbox" checked={follow} onChange={e => {edit();toggle(e.target.checked);}} />
+      Permitir seguimiento según la respuesta a la propuesta
+    </label>}
+    <p className="w-full text-xs text-zinc-300">El control conserva la atención habitual y queda fuera de las tareas. Los mensajes los envía el asesor.</p>
+    {state === 'preview' && <p role="status" className="w-full text-amber-200">{label} · {data.actions} tareas desde el {dayLabel}. Al confirmar se fija el reparto.</p>}
+    {error && <p role="alert" className="w-full text-red-300">{error}</p>}
+    <button className={primary} type="button" disabled={!valid || busy} onClick={() => void schedule()}>
+      {busy ? 'Comprobando…' : state === 'preview' ? 'Cerrar reparto y publicar' : 'Comprobar agenda'}
+    </button>
+  </fieldset>;
+}
+
 type Props = {
   reviewGroups?: boolean;
   products: PlayBenefit[];
@@ -19,7 +73,7 @@ type Props = {
 };
 
 export default function GroupDesigner({products, renderDefinition, reviewGroups}: Props) {
-  const [review, setReview] = useState<{id:string; data:ReviewSummary}>();
+  const [review, setReview] = useState<{id:string; data:ReviewSummary;release?:{start:string;end:string}}>();
   const [draft, setDraft] = useState<GroupDraft>();
   const [list, setList] = useState<GroupHeader[]>();
   const [brand, setBrand] = useState<Brand>('vivo');
@@ -61,9 +115,10 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
       if ('list' in result) { setList(result.list); return true; }
       if ('review' in result) {
         if (cmd.op !== 'review' || result.review.version !== cmd.revision.version) return false;
-        setReview({id:cmd.revision.id,data:result.review});
+        setReview({id:cmd.revision.id,data:result.review,release:result.release});
         return true;
       }
+      if (!('draft' in result)) return false;
       const record = result.draft;
       setList(undefined);
       setDraft(record);
@@ -102,7 +157,7 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
           {list ? 'Cerrar borradores' : 'Abrir borradores'}</button>
       </div>
       <h1 className="break-words text-xl font-semibold outline-none" ref={heading} tabIndex={-1}>{draft ? draft.definition.name + ' · v' + draft.version : 'Nueva jugada con grupos'}</h1>
-      <p className="text-xs text-sky-200">Borrador privado de Administración · Sin publicación, avisos, tareas ni canjes.</p>
+      <p className="text-xs text-sky-200">Guardar un borrador privado no publica la Jugada ni crea tareas.</p>
       {error && <p role="alert" className="text-red-300">{error}</p>}
       {notice && <p role="status" className="text-emerald-300">{notice}</p>}
       {list && <section className={card}>
@@ -116,16 +171,18 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
             Revisar distribución guardada · v{item.version}</button>}
           {review?.id === item.id && review.data.version === item.version && <section aria-label="Revisión del borrador guardado" className={card}>
             <h3 role="status">{review.data.brand === 'vivo' ? 'VIVO' : 'Muérdeme'} · {review.data.total} participantes · {review.data.actions} tareas previstas</h3>
-            <p className="text-xs text-amber-200">Solo versión guardada. No incluye ediciones pendientes. No se crearon tareas ni se habilitaron beneficios.</p>
+            <p className="text-xs text-amber-200">Revisión de la versión guardada. Los cambios pendientes quedan fuera.</p>
             {review.data.groups.map(g => <div key={g.name} className="break-words rounded-lg bg-zinc-950 p-3">
               <strong>{g.name} · {g.count}</strong>
               <p>{g.kind === 'control' ? 'Atención habitual · sin tarea' : g.kind === 'contact' ? 'Solo saludo' : 'Saludo y propuesta · una tarea'}</p>
               {g.example && <p className="whitespace-pre-line text-sm text-zinc-300">Ejemplo · {g.example}</p>}
             </div>)}
+            {review.release && <Release key={item.id + ':' + item.version} id={item.id} data={review.data} {...review.release} />}
           </section>}
         </div>)}
       </section>}
     </header>
+    <div hidden={!!list} className="space-y-4">
     {step === 'filters' && <section className={card}>
       <label className="flex flex-wrap items-center gap-2">Marca del beneficio o mensaje
         <select disabled={busy || !!draft} value={brand} className={field} onChange={e => setBrand(e.target.value as Brand)}>
@@ -175,5 +232,6 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
     </section>}
     {draft && step === 'groups' && <PlayGroupPanel key={draft.id} audience={audience} initialPlan={draft.plan} brand={brand}
       products={products.filter(p => catalogMatches(brand,p.commercialBrand,p.inventoryGroup))} busy={busy} seed={draft.seed} onSave={save} />}
+    </div>
   </main>;
 }

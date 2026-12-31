@@ -46,8 +46,8 @@ export async function loadPreferenceProfile(client:number,ctx:AuthContext){
 
 type Profile=Awaited<ReturnType<typeof loadPreferenceProfile>>;
 
-export function permitsPlayMessage(profile:Profile){
-  const state=profile?.rows.get('vivo/whatsapp');
+export function permitsPlayMessage(profile:Profile,brand:keyof typeof brands='vivo'){
+  const state=profile?.rows.get(brand+'/whatsapp');
   return !!profile&&!profile.excluded&&(state==='default'||state==='allowed');
 }
 

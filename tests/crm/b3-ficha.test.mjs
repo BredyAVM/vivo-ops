@@ -8,6 +8,8 @@ import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import * as contract from '../../src/lib/crm/contact-preference.ts';
+import * as playWork from '../../src/lib/daily-tasks/play-work.ts';
+import * as preferenceOutreach from '../../src/lib/crm/preference-outreach.ts';
 
 const dir = '../../src/app/app/advisor/clients/[id]/';
 const source = new Map();
@@ -74,6 +76,7 @@ function fixture({
   const panel = load('PreferencePanel.tsx', {'./ContactPreference':ui}, env);
   const empty = () => null;
   const page = load('page.tsx', {
+    '@/lib/daily-tasks/play-work':playWork, '@/lib/crm/preference-outreach':preferenceOutreach,
     '@/lib/auth':auth, './PreferencePanel':panel, './preference-actions':actions,
     'next/link':{default:({children,href})=>React.createElement('a',{href},children)},
     '@/lib/crm/play-message':{firstName:()=>'',renderPlayMessage:()=> 'saludo'},

@@ -15,6 +15,8 @@ import { verifyOutreach } from './preference-actions';
 import WhatsAppContactButton from './WhatsAppContactButton';
 import PlayConditionsCard from '../../plays/PlayConditionsCard';
 import { playLastDayLabel } from '@/lib/crm/play-conditions';
+import { decodeWork, matchesTreatment, playTreatment } from '@/lib/daily-tasks/play-work';
+import { allowedOutreach } from '@/lib/crm/preference-outreach';
 
 type ClientProfile = {
   client_id: number | string;
@@ -80,6 +82,7 @@ type ClientProfile = {
 };
 
 type PlayRecord = {
+  rules_snapshot: Record<string, unknown> | null;
   id: number | string;
   name: string;
   description: string | null;
@@ -341,7 +344,7 @@ export default async function AdvisorClientProfilePage({
         contacted_at, responded_at, play_launched_at,
         last_contact_at, next_follow_up_at, last_note, last_event_at,
         play:crm_plays(
-          id, name, description, status, starts_at, ends_at,
+          id, name, description, status, starts_at, ends_at, rules_snapshot,
           advisor_guidance, greeting_template, message_template,
           gift_product_id, gift_quantity, benefit_selection_mode,
           purchase_requirement_mode, minimum_order_amount_usd, benefit_recurrence_mode, benefit_fulfillment
@@ -374,20 +377,26 @@ export default async function AdvisorClientProfilePage({
   }
 
   const memberships = (membershipsResult.data ?? []) as unknown as PlayMemberRow[];
-  const selectedMember = memberships.find((member) => Number(member.id) === requestedMemberId)
-    ?? memberships.find((member) => ['active', 'paused'].includes(one(member.play)?.status ?? ''))
-    ?? null;
-  let linked = false;
-  let unavailableWork = false;
+  // A stale direct link must never open a different campaign for this client.
+  const selectedMember = (query.playMember
+    ? memberships.find((member) => Number(member.id) === requestedMemberId)
+    : memberships.find((member) => ['active', 'paused'].includes(one(member.play)?.status ?? ''))) ?? null;
+  const selectedPlay = selectedMember ? one(selectedMember.play) : null;
+  const treatment = playTreatment(selectedPlay?.rules_snapshot);
+  const grouped = treatment !== null;
+  const contactOnly = treatment === false || !!treatment?.contactOnly;
+  const brand = treatment && treatment.brand || 'vivo';
+  let linked = grouped;
+  let unavailableWork = grouped;
   if (selectedMember && process.env.VIVO_B4_TASKS === '1' && process.env.VIVO_DAILY_TASKS === '1' && process.env.VIVO_CRM_PREFERENCES === '1') {
     const id = numberValue(selectedMember.id);
     try {
       const { data, error } = await ctx.supabase.rpc('crm_b4_status_v1', { p_members:[id] });
-      unavailableWork = !!error || !Array.isArray(data);
-      linked = unavailableWork || data.length > 0;
+      const states = error ? null : decodeWork(data, [id]);
+      unavailableWork = !states || !matchesTreatment(treatment, states.get(id));
+      linked = unavailableWork || !!states?.has(id);
     } catch { unavailableWork = linked = true; }
   }
-  const selectedPlay = selectedMember ? one(selectedMember.play) : null;
 
   const membershipIds = memberships
     .map((member) => numberValue(member.id))
@@ -441,9 +450,14 @@ export default async function AdvisorClientProfilePage({
           .eq('play_member_id', Number(selectedMember.id)).order('id', { ascending: false }).limit(1).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     showPreferences ? loadPreferenceProfile(clientId, ctx) : null,
-    showPreferences && selectedMember ? verifyOutreach(clientId, numberValue(selectedMember.id)) : false,
+    showPreferences && selectedMember ? linked
+      ? allowedOutreach([numberValue(selectedMember.id)], async batch => {
+          const {data, error} = await ctx.supabase.rpc('crm_preference_list_v1', {p_members:batch});
+          return error ? null : data;
+        }).then(ids => ids?.has(numberValue(selectedMember.id)) === true)
+      : verifyOutreach(clientId, numberValue(selectedMember.id)) : false,
   ]);
-  const mayPropose = !preferencesEnabled || (memberEligible && permitsPlayMessage(preferenceProfile));
+  const mayPropose = !unavailableWork && ((!preferencesEnabled && !grouped) || (memberEligible && permitsPlayMessage(preferenceProfile, brand)));
 
   if (eventsResult.error) console.error('Unable to load CRM follow-up events', eventsResult.error.message);
   if (benefitOptionsResult.error) console.error('Unable to load CRM play benefits', benefitOptionsResult.error.message);
@@ -516,7 +530,7 @@ export default async function AdvisorClientProfilePage({
   ) : null;
   const primaryOrderHref = selectedMemberReservation
     ? `/app/advisor/orders/${numberValue(selectedMemberReservation.order_id)}`
-    : selectedMember && selectedPlay && isPlayActive && (selectedMember.benefit_status === 'available' || selectedPlay.benefit_recurrence_mode === 'daily')
+    : selectedMember && selectedPlay && !contactOnly && isPlayActive && (selectedMember.benefit_status === 'available' || selectedPlay.benefit_recurrence_mode === 'daily')
       ? `/app/advisor/new?client=${clientId}&playMember=${numberValue(selectedMember.id)}`
       : `/app/advisor/new?client=${clientId}`;
 
@@ -532,13 +546,13 @@ export default async function AdvisorClientProfilePage({
       <div className="flex gap-2">
         {whatsappHref ? (
           <WhatsAppContactButton
-            whatsappHref={!preferencesEnabled && selectedMember && selectedPlay && isPlayActive && !selectedMember.contacted_at && selectedMember.benefit_status === 'available'
+            whatsappHref={!grouped && !preferencesEnabled && selectedMember && selectedPlay && isPlayActive && !selectedMember.contacted_at && selectedMember.benefit_status === 'available'
               ? whatsappHref + '?text=' + encodeURIComponent(renderPlayMessage(selectedPlay.greeting_template || DEFAULT_GREETING, {
                 clientName: firstName(profile.client.full_name), advisorName, benefitLabel: '', validityLabel: playLastDayLabel(selectedPlay.ends_at),
               })) : whatsappHref}
-            playMemberId={!preferencesEnabled && selectedMember ? numberValue(selectedMember.id) : null}
+            playMemberId={!grouped && !preferencesEnabled && selectedMember ? numberValue(selectedMember.id) : null}
             shouldRecordContact={Boolean(
-              !preferencesEnabled && selectedMember
+              !grouped && !preferencesEnabled && selectedMember
               && isPlayActive
               && selectedMember.benefit_status === 'available'
               && !selectedMember.contacted_at
@@ -603,27 +617,27 @@ export default async function AdvisorClientProfilePage({
         <>
           <SectionCard
             title={selectedPlay.name}
-            subtitle="Seguimiento de esta jugada"
+            subtitle={treatment ? (brand === 'vivo' ? 'VIVO Fritos' : 'Muérdeme') + (contactOnly ? ' · Solo contacto' : ' · Gestión de Jugada') : 'Seguimiento de esta jugada'}
             action={selectedMember.benefit_status === 'redeemed'
               ? <StatusBadge label="Obsequio entregado" tone="success" />
               : <StatusBadge label={memberStageLabel(selectedMember)} tone={workflowTone(selectedMember.workflow_status)} />}
           >
-            <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>
+            {!contactOnly && <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>}
             {showPreferences && <div className="mb-3">{noApplyPanel}</div>}
-            {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Saludo, respuesta y lanzamiento registrados. Falta la entrega.</p>
-              : !mayPropose && isPlayActive && selectedMember.benefit_status === 'available' ? (
+            {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Falta la entrega.</p>
+              : unavailableWork && isPlayActive ? <p role="alert">Actualiza la ficha para verificar la gestión. Puedes seguir atendiendo.</p>
+              : !mayPropose && isPlayActive && (grouped || selectedMember.benefit_status === 'available') ? (
                 <p role="status" className="mb-2 text-sm text-amber-200">
-                  Propuestas en pausa. {preferenceProfile && !permitsPlayMessage(preferenceProfile)
+                  Gestión en pausa. {preferenceProfile && !permitsPlayMessage(preferenceProfile, brand)
                     ? 'Esta ficha tiene una restricción para Jugadas. ' : ''}
                   Continúa la atención habitual y respeta los beneficios ya ofrecidos.
                 </p>
               ) : linked && isPlayActive ? (
-                unavailableWork ? <p role="alert">Actualiza la ficha para verificar la gestión.</p> :
                 <Link prefetch={false} className="mb-2 block rounded-xl border border-yellow-400 p-3 text-yellow-200"
                   href={'/app/advisor/plays?play=' + Number(selectedPlay.id) + '&focusMember=' + Number(selectedMember.id)}>
                   Abrir gestión en Jugadas
                 </Link>
-              ) : mayPropose && selectedPlay.message_template ? (
+              ) : !linked && mayPropose && selectedPlay.message_template ? (
               <div className="mb-3">
                 <PlayMessageCard
                   clientId={clientId}
@@ -645,7 +659,7 @@ export default async function AdvisorClientProfilePage({
                 />
               </div>
             ) : null}
-            <div className="rounded-[16px] border border-[#2A3040] bg-[#0D1017] px-3.5 py-3 text-xs leading-5 text-[#AAB2C5]">
+            {!contactOnly && <div className="rounded-[16px] border border-[#2A3040] bg-[#0D1017] px-3.5 py-3 text-xs leading-5 text-[#AAB2C5]">
               <div className="mb-2 font-medium text-[#F5F7FB]">Beneficio para este cliente</div>
               <ClientBenefitSelector
                 key={`${selectedMember.id}-${selectedBenefitIds.join('-') || 'none'}`}
@@ -660,7 +674,7 @@ export default async function AdvisorClientProfilePage({
               {mayPropose && selectedMember.benefit_status !== 'redeemed' && selectedMember.next_follow_up_at ? (
                 <div className="mt-1 text-[#F7DA66]">Próximo seguimiento: {dateTimeLabel(selectedMember.next_follow_up_at)}</div>
               ) : null}
-            </div>
+            </div>}
             <div className="mt-3">
               {!linked && mayPropose && !selectedMemberReservation && <ClientFollowUpPanel
                 playMemberId={numberValue(selectedMember.id)}
@@ -753,7 +767,7 @@ export default async function AdvisorClientProfilePage({
                   </div>
                   <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#8B93A7]">
                     <span>{numberValue(member.contact_attempt_count) > 0 ? `${numberValue(member.contact_attempt_count)} contacto${numberValue(member.contact_attempt_count) === 1 ? '' : 's'}` : 'Sin contacto'}</span>
-                    <span>Beneficio: {benefitStatusLabel(member.benefit_status)}</span>
+                    {play.rules_snapshot?.b6_contact_only === true ? <span>Solo contacto</span> : <span>Beneficio: {benefitStatusLabel(member.benefit_status)}</span>}
                     <span>Último movimiento: {dateTimeLabel(member.last_event_at)}</span>
                   </div>
                   {primaryRedemption ? (

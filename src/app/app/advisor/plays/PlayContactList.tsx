@@ -20,6 +20,8 @@ export type OutreachRow = OutreachState & {
   due: boolean; purchases: number; days: number | null; benefit: string;
 };
 type Props = {
+  grouped?: boolean;
+  contactOnly?: boolean;
   checkPreferences: boolean;
   focusMember?: number; rows: OutreachRow[]; initialView: string; href: string;
   greeting: string | null; proposal: string | null; advisor: string; validity: string;
@@ -31,9 +33,9 @@ const textButton = 'min-h-8 py-1 text-[11px] text-[#B9C2D3] underline underline-
 const cols = 'grid grid-cols-[minmax(0,1fr)_68px_78px_12px] items-center gap-1 px-2 sm:grid-cols-[minmax(0,1fr)_110px_110px_16px]';
 const normalize = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
 
-export default function PlayContactList({ checkPreferences, focusMember, rows, initialView, href, greeting, proposal, advisor, validity, daily, endsAt }: Props) {
+export default function PlayContactList({ grouped, contactOnly, checkPreferences, focusMember, rows, initialView, href, greeting, proposal, advisor, validity, daily, endsAt }: Props) {
   const router = useRouter();
-  const [view, setView] = useState(initialView);
+  const [view, setView] = useState(contactOnly && ['propose','launched','reserved','converted','follow_up'].includes(initialView) ? 'all' : initialView);
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<number | null>(() => rows.find(row => row.id === focusMember)?.id ?? null);
   const [drafts, setDrafts] = useState<Record<string,string>>({});
@@ -85,7 +87,8 @@ export default function PlayContactList({ checkPreferences, focusMember, rows, i
     ['follow_up','Seguimientos',r => !r.blocked && !r.restricted && (r.work ? !!r.work.day : r.due || r.workflow_status === 'follow_up_scheduled')],
     ['no_apply','No aplica',r => r.request === 'pending' || (r.removed && r.request === 'approved')],
   ];
-  const matches = filters.find(([key]) => key === view)?.[2] ?? filters[0][2];
+  const visibleFilters = contactOnly ? filters.filter(([key]) => ['all','pending','contacted','responded','no_apply'].includes(key)) : filters;
+  const matches = visibleFilters.find(([key]) => key === view)?.[2] ?? visibleFilters[0][2];
   const query = normalize(search);
   const filtered = list.filter(r => (!r.removed || view === 'no_apply') &&
     (!query || normalize(r.name + ' ' + r.clientId).includes(query)));
@@ -101,6 +104,7 @@ export default function PlayContactList({ checkPreferences, focusMember, rows, i
 
   async function record(row: Entry, action: PlayFollowUpAction, body?: string, reason?: string, response?: string, day?: string) {
     if (busy.current || pending || row.blocked) return;
+    if (grouped && (!checkPreferences || !row.work?.groupMessage || row.restricted)) return;
     if (row.restricted && (body !== undefined || ['contact','launched','later','follow_up'].includes(action))) return;
     const fail = (message: string) => setNotice({ id: row.id, message, error: true });
     if (endsAt && Date.parse(endsAt) <= Date.now()) { fail('La jugada terminó. Actualiza la lista.'); router.refresh(); return; }
@@ -152,9 +156,13 @@ export default function PlayContactList({ checkPreferences, focusMember, rows, i
 
   function detail(r: Entry) {
     const first = !r.contacted;
-    const key = r.id + (first ? '-hello' : '-proposal');
-    const suggested = renderPlayMessage(first ? greeting || DEFAULT_GREETING : afterGreeting(proposal || ''), {
-      advisorName: advisor, clientName: firstName(r.name), validityLabel: validity, benefitLabel: r.benefit,
+    const key = r.id + (first ? '-hello' : '-proposal') + (grouped ? '-' + r.work?.version : '');
+    const template = grouped && (contactOnly || !first)
+      ? r.work?.groupMessage ?? ''
+      : first ? greeting || DEFAULT_GREETING : afterGreeting(proposal || '');
+    const suggested = renderPlayMessage(template, {
+      advisorName: grouped && advisor !== 'tu asesor' ? firstName(advisor) : advisor,
+      clientName: firstName(r.name), validityLabel: validity, benefitLabel: r.benefit,
     });
     const body = drafts[key] ?? suggested;
     const action = first ? 'contact' : 'launched';
@@ -192,7 +200,7 @@ export default function PlayContactList({ checkPreferences, focusMember, rows, i
           </div>
           <textarea key={key} className="block w-full resize-y rounded-xl border border-emerald-800 bg-[#102720] p-3 text-base text-emerald-50"
             aria-label={'Mensaje para ' + r.name} rows={first ? 2 : 6} maxLength={6500} value={body}
-            placeholder="Escribe la propuesta para este cliente" onChange={e => { const value = e.target.value; setDrafts(d => ({ ...d, [key]: value })); }} />
+            placeholder={first ? 'Escribe el saludo para este cliente' : 'Escribe la propuesta para este cliente'} onChange={e => { const value = e.target.value; setDrafts(d => ({ ...d, [key]: value })); }} />
           <div className="flex flex-wrap gap-2">
             <button disabled={pending || !r.phone || !body.trim()} onClick={() => record(r,action,body)}
               className="min-h-11 flex-1 rounded-xl bg-[#81E5B4] px-2 text-xs font-bold text-[#0D3020] disabled:opacity-50">Copiar y abrir WhatsApp ↗</button>
@@ -226,21 +234,21 @@ export default function PlayContactList({ checkPreferences, focusMember, rows, i
             </form>
           </details>
         )}
-        {!r.work && r.contacted && <div className="flex flex-wrap items-center gap-1.5">
+        {!grouped && !r.work && r.contacted && <div className="flex flex-wrap items-center gap-1.5">
           <button className={button} disabled={pending || r.answered} onClick={() => record(r,'responded')}>{r.answered ? '✓ ' : ''}Respondió al saludo</button>
           {r.launched && ([['accepted','Le interesa'],['later','Más tarde'],['not_interested','No le interesa']] as const).filter(([value]) => !r.restricted || value !== 'later').map(([value,label]) =>
             <button key={value} disabled={pending || r.reaction === label} className={button + ' aria-pressed:border-emerald-500 aria-pressed:text-emerald-200'}
               aria-pressed={r.reaction === label} onClick={() => record(r,value)}>{label}</button>)}
         </div>}
       </>}
-      {!r.work && r.due && <p className="text-amber-200">Seguimiento pendiente · revisa la ficha</p>}
+      {!grouped && !r.work && r.due && <p className="text-amber-200">Seguimiento pendiente · revisa la ficha</p>}
       <div className="flex items-center gap-3">
         {r.orderId && <Link prefetch={false} className={textButton} href={withAdvisorReturnTo('/app/advisor/orders/' + r.orderId, href)}>
           {r.reserved || r.redeemed ? 'Ver pedido' : 'Ver compra sin canje'}</Link>}
-        {!r.work?.contactOnly && !r.removed && !r.reserved && r.request !== 'pending' && (r.benefit_status === 'available' || daily) &&
+        {!contactOnly && !r.work?.contactOnly && !r.removed && !r.reserved && r.request !== 'pending' && (r.benefit_status === 'available' || daily) &&
           <Link href={orderHref} prefetch={false} className={button + ' inline-flex items-center text-yellow-200'}>Crear pedido</Link>}
       </div>
-      {!r.work && !r.blocked && r.contacted && <details className="rounded-xl border border-[#30303B] p-3">
+      {!grouped && !r.work && !r.blocked && r.contacted && <details className="rounded-xl border border-[#30303B] p-3">
         <summary className="cursor-pointer font-semibold">Corregir seguimiento</summary>
         <form className="mt-2 grid gap-2" onSubmit={e => {
           e.preventDefault();
@@ -267,7 +275,7 @@ export default function PlayContactList({ checkPreferences, focusMember, rows, i
       <button className={textButton} onClick={() => { if (denied.length) window.location.reload(); else router.refresh(); }}>Actualizar lista ↻</button>
     </div>
     <nav className="flex flex-wrap gap-1" aria-label="Filtrar contactos">
-      {filters.map(([key,label,test]) => <button key={key} aria-pressed={key === view}
+      {visibleFilters.map(([key,label,test]) => <button key={key} aria-pressed={key === view}
         className="min-h-8 rounded-xl border border-[#333947] px-2 text-[11px] text-slate-300 aria-pressed:border-yellow-400 aria-pressed:bg-[#2B2708] aria-pressed:text-yellow-200"
         onClick={() => { setView(key); setOpen(null); }}>{label} {list.filter(test).length}</button>)}
     </nav>
