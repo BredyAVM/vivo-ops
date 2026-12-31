@@ -405,19 +405,36 @@ async function insertPlayBenefitUpgrades(
 }
 
 
+export type ReleaseBudget = { companyCents:number; advisorCents:number; valueCents:number; limitCents:number };
+export type ReleaseWindow = { start:string; end:string; special?:boolean };
+const budgetError = 'Revisa el presupuesto de la empresa en la definición. Debe cubrir todas las ofertas y sus costos validados.';
+function checkedBudget(raw:unknown, cut:GroupDraft):ReleaseBudget {
+  const b = raw as ReleaseBudget | null;
+  const {definition} = cut;
+  const limit = definition.plannedBudgetUsd;
+  const cheques = new Set(cut.plan?.groups.filter(g=>g.cheque).map(g=>g.id));
+  const uses = cut.assignments.filter(a=>cheques.has(a.groupId)).length;
+  const standard = cut.plan?.groups.some(g=>g.kind==='benefit' && !g.cheque && !g.menuOffer);
+  if (!b || ![b.companyCents,b.advisorCents,b.valueCents,b.limitCents].every(v=>Number.isSafeInteger(v) && v>=0)
+    || !b.limitCents || typeof limit !== 'number' || b.limitCents !== Math.round(limit*100) || b.companyCents>b.limitCents
+    || b.valueCents!==uses*400 || b.advisorCents!==uses*100
+    || (definition.brand==='vivo' && (standard ? b.companyCents<uses*300 : b.companyCents!==uses*300))) throw Error(budgetError);
+  return {companyCents:b.companyCents,advisorCents:b.advisorCents,valueCents:b.valueCents,limitCents:b.limitCents};
+}
+
 // Only a saved revision can enter the native publisher. Never accept an audience from the browser.
 type GroupCommand =
   | { op: 'list' }
   | { op: 'get'; id: string }
   | { op: 'review'; revision: Revision }
-  | { op: 'schedule' | 'activate'; revision: Revision; day: string; maximum: number; follow: boolean }
+  | { op: 'schedule' | 'activate'; revision: Revision; day: string; maximum: number; follow: boolean; expectedBudget?: ReleaseBudget }
   | { op: 'preview'; input: SavePlayDraftInput; brand: Brand; revision?: Revision }
   | { op: 'save'; revision: Revision; excluded: number[]; plan: GroupPlan | null };
 
 export async function groupDraftAction(cmd: GroupCommand): Promise<
   { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] }
-  | { ok: true; review: ReviewSummary; release?: { start:string; end:string } }
-  | { ok: true; count:number; published:boolean } | { ok: false; message: string }
+  | { ok: true; review: ReviewSummary; release?: ReleaseWindow; blocked?:string }
+  | { ok: true; count:number; published:boolean; budget?:ReleaseBudget } | { ok: false; message: string }
 > {
   if (process.env.VIVO_PLAY_GROUPS !== '1') return { ok: false, message: 'Los borradores de grupos están desactivados.' };
   const ctx = await requireAdminContext();
@@ -472,9 +489,12 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
     if (cut.version !== version) throw Error('Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.');
     const {excluded,plan:inputPlan} = cmd.op === 'save' ? cmd : cut;
     const {original, assignments, products} = prepareDistribution(cut, excluded, inputPlan);
-    const special = inputPlan?.groups.some(g=>g.menuOffer || g.cheque);
-    if (special && (process.env.VIVO_B6_REVIEW !== '1' || cmd.op === 'activate' || cmd.op === 'schedule'))
-      throw Error('Los términos están en revisión. El canje de esta oferta aún no está habilitado.');
+    const special = !!inputPlan?.groups.some(g=>g.menuOffer || g.cheque);
+    if (special && process.env.VIVO_B6_REVIEW !== '1') throw Error('Revisión de ofertas no disponible.');
+    const ordersReady = process.env.VIVO_B6_ORDER === '1' && process.env.NEXT_PUBLIC_VIVO_B6_ORDER === '1';
+    const blocked = special && (!ordersReady || process.env.VIVO_B6_ACTIVATE !== '1')
+      ? 'La publicación de estas ofertas y su canje en Pedidos aún no están habilitados.' : undefined;
+    if (blocked && (cmd.op==='schedule' || cmd.op==='activate')) throw Error(blocked);
     const plan = inputPlan && special ? await bindDraftTerms(inputPlan,{
       search:page=>searchMuerdemeOrderMenu('', 'burger', page),graph:loadMuerdemeOrderMenu
     },cmd.op !== 'save') : inputPlan;
@@ -499,22 +519,38 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
         }
       }
     }
-    if (cmd.op === 'review') {
+    const release: ReleaseWindow = {start:cut.definition.startsOn,end:cut.definition.endsOn};
+    if (special) release.special = true;
+    const thursday = plan?.groups.find(g=>g.menuOffer)?.menuOffer?.weekStartsOn;
+    if (thursday) {
+      const offset = (days:number) => new Date(Date.parse(thursday+'T12:00:00Z')+days*86400000).toISOString().slice(0,10);
+      if (release.start < offset(-1)) release.start = offset(-1);
+      if (release.end > offset(3)) release.end = offset(3);
+    }
+    let actions:number | undefined;
+    if (cmd.op === 'review' || (special && cmd.op === 'schedule')) {
       if (!plan) throw Error('Guarda primero la distribución en grupos.');
       // Use the authenticated session for these checks, never the service client.
       const {data,error} = await ctx.supabase.rpc('crm_b6_review_v1', {p_id:id,p_version:version});
       if (error?.code === 'P6003') throw Error('Cambió el público, un asesor o una preferencia. Vuelve a probar los filtros.');
       if (error?.code === 'P6002') throw Error('Revisa la marca y la vigencia del borrador.');
       if (error || !data) throw Error('No se pudo verificar esta versión. Actualiza los borradores.');
-      return {ok:true,review:reviewGroupDraft(cut,data,names).summary,
-        release:process.env.VIVO_B6_ACTIVATE === '1' && !special ? {start:cut.definition.startsOn,end:cut.definition.endsOn} : undefined};
+      const review = reviewGroupDraft(cut,data,names).summary;
+      actions = review.actions;
+      if (cmd.op==='review') return {ok:true,review,blocked,
+        release:process.env.VIVO_B6_ACTIVATE === '1' && !blocked ? release : undefined};
     }
     if (cmd.op === 'schedule' || cmd.op === 'activate') {
       const day = dateKey(cmd.day, 'El primer día', true);
-      if (!plan || day < cut.definition.startsOn || day > cut.definition.endsOn ||
+      if (thursday && (cmd.follow || day < release.start || day > release.end))
+        throw Error('Muérdeme permite el contacto de miércoles a domingo de la tanda, sin seguimiento.');
+      if (!plan || day < release.start || day > release.end ||
         !Number.isInteger(cmd.maximum) || cmd.maximum < 1 || cmd.maximum > 500 || typeof cmd.follow !== 'boolean')
         throw Error('Revisa el primer día y la cantidad de tareas por asesor.');
       const preview = cmd.op === 'schedule';
+      // Acknowledgement only. The writer rechecks eligibility and computes the
+      // costs inside the transaction. Replaying a closed batch stays idempotent.
+      if (special && !preview) checkedBudget(cmd.expectedBudget,cut);
       const {data,error} = await ctx.supabase.rpc('crm_b6_activate_v1',{
         p_id:id,p_version:version,p_day:day,p_max:cmd.maximum,p_follow:cmd.follow,p_preview:preview,
       });
@@ -527,17 +563,22 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
           P6005:'La carga supera la vigencia. Revisa fecha, mes y máximo por día.',
           P6006:'Esta modalidad requiere validación antes de publicarse.',
           P6103:'Falta validar la oferta con las variantes y precios del menú de Muérdeme.',
+          P6107:'La activación de estas ofertas aún no está habilitada en el sistema.',
+          P6108:thursday ? 'Verifica el costo adicional certificado de cada oferta de Muérdeme y el presupuesto disponible.' : budgetError,
+          P6109:thursday ? 'Revisa la semana, el menú y los costos de las ofertas de Muérdeme antes de publicar.'
+            : 'Revisa que el cheque sea de NC o LC y que coincida con el tipo de Jugada y las condiciones guardadas.',
         };
         throw Error(reasons[error.code] || 'Revisa el estado del reparto antes de reintentar.');
       }
-      if (!data?.ok || !Number.isSafeInteger(data.count) || data.count < 0)
+      if (data?.ok!==true || !Number.isSafeInteger(data.count) || data.count < 0 || (actions!==undefined && actions!==data.count))
         throw Error('No llegó una confirmación válida. Revisa la agenda.');
+      const budget = preview && special ? checkedBudget(data.budget,cut) : undefined;
       if (!preview) {
         revalidatePath('/app/admin/jugadas');
         revalidatePath('/app/advisor/plays');
         revalidatePath('/app/advisor/tasks');
       }
-      return {ok:true,count:data.count,published:!preview};
+      return {ok:true,count:data.count,published:!preview,...(budget ? {budget} : {})};
     }
     const draft = await rpc<GroupDraft>({op:'save', id, version, excluded, plan, original, assignments});
     return {ok:true,draft};

@@ -59,10 +59,10 @@ function OfferFields({ group, products, brand, update, reviewKind }: Pick<Props,
         <option value="products">Productos</option>
         {brand==='vivo' && <option value="coupon">Cupón VIVO</option>}
         {brand==='vivo' && (group.cheque||reviewKind==='new_client'||reviewKind==='reconnect') &&
-          <option value="cheque">Cheque de USD 4 desde USD 15 · en revisión</option>}
+          <option value="cheque">Cheque de USD 4 desde USD 15</option>}
         {brand==='muerdeme' && <>
-          <option value="A">Doble al precio de sencilla · en revisión</option>
-          <option value="B">Papas y Coca-Cola bombita de 355 ml · en revisión</option>
+          <option value="A">Doble al precio de sencilla</option>
+          <option value="B">Papas y Coca-Cola bombita de 355 ml</option>
         </>}
       </select>
     </label>}
@@ -71,8 +71,8 @@ function OfferFields({ group, products, brand, update, reviewKind }: Pick<Props,
         <input type="date" className={field} value={group.menuOffer.weekStartsOn}
           onChange={e=>update({menuOffer:{...group.menuOffer!,weekStartsOn:e.target.value}})}/>
       </label>
-      <p>Primera compra de jueves a domingo, de 17 a 21 h. Al guardar se verifican las cuatro hamburguesas en el menú. Solo borrador, sin canje.</p>
-    </> : group.cheque ? <p>{group.cheque.kind==='new_client'?'Segunda compra en 14 días':'Primera compra de recuperación'} · USD 4 desde USD 15 en producto VIVO. Solo borrador, sin canje.</p> : coupon ? <>
+      <p>Primera compra de jueves a domingo, de 17 a 21 h. Al guardar se verifican las cuatro hamburguesas en el menú. El borrador no habilita canjes.</p>
+    </> : group.cheque ? <p>{group.cheque.kind==='new_client'?'Segunda compra en 14 días':'Primera compra de recuperación'} · USD 4 desde USD 15 netos en producto VIVO. El borrador no habilita canjes.</p> : coupon ? <>
       <div className="grid gap-2 sm:grid-cols-2">
         <label>Límite compartido USD
           <input className={field} type="number" min="0.01" max="1000" step="0.01" inputMode="decimal" value={inputNumber(coupon.capUsd)}
@@ -351,7 +351,7 @@ export default function PlayGroupPanel({
       {fixed && !review && <p className="text-amber-200">Hay intercambios registrados. Se conservan los tamaños y las modalidades para mantener el historial.</p>}
       {rows.map((g, i) => {
         const update = (patch: Partial<EditGroup>) => edit(rows.map(row => row.id === g.id ? { ...row, ...patch } : row));
-        const label = g.cheque ? 'Cheque de USD 4 desde USD 15 · en revisión' :
+        const label = g.cheque ? 'Cheque de USD 4 desde USD 15' :
           g.menuOffer ? (g.menuOffer.arm==='A'?'Doble al precio de sencilla':'Papas y Coca-Cola bombita de 355 ml')+' · semana del '+g.menuOffer.weekStartsOn :
           g.coupon ? 'Cupón de hasta ' + money(g.coupon.capUsd) : g.benefits.map(b =>
           b.quantity + ' × ' + (products.find(p => p.id === b.productId)?.name ?? 'producto por elegir')).join(' + ');

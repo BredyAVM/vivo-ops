@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import Link from '@/components/navigation/ContextLink';
 import { catalogMatches, type Brand, type GroupDraft, type GroupHeader, type GroupPlan } from '@/lib/crm/play-group-plan';
 import type { PlayBenefit } from './MasterPlaysClient';
-import { groupDraftAction, type SavePlayDraftInput } from './actions';
+import { groupDraftAction, type SavePlayDraftInput, type ReleaseWindow, type ReleaseBudget } from './actions';
 import PlayGroupPanel from './PlayGroupPanel';
 import type { ReviewSummary } from '@/lib/crm/play-group-review';
 
@@ -13,31 +13,40 @@ const button = 'min-h-11 rounded-lg border border-[#40404D] px-3 text-xs hover:b
 const primary = button + ' bg-[#FFFF00] text-black font-semibold';
 const field = 'min-h-11 min-w-0 rounded-lg border border-[#40404D] bg-[#0B0B0D] px-3 text-sm';
 
-function Release({id,data,start,end}:{id:string;data:ReviewSummary;start:string;end:string}) {
+function usd(cents:number) { return 'USD ' + (cents/100).toFixed(2); }
+
+function Release({id,data,start,end,special}:{id:string;data:ReviewSummary} & ReleaseWindow) {
   const [day,select] = useState(start);
   const [limit,change] = useState('');
   const [follow,toggle] = useState(false);
   const [state,setState] = useState<'edit'|'preview'|'done'>('edit');
+  const [budget,quote] = useState<ReleaseBudget>();
   const [error,fail] = useState('');
   const [busy,setBusy] = useState(false);
   const pending = useRef(false);
   const hasOffer = data.groups.some(g => g.kind === 'benefit' && g.count > 0);
   const label = data.brand === 'muerdeme' ? 'Muérdeme' : 'VIVO Fritos';
+  const menu = special && data.brand === 'muerdeme';
   const dayLabel = day.split('-').reverse().join('/');
   const maximum = data.actions ? Number(limit) : 1;
   const valid = day >= start && day <= end && Number.isInteger(maximum) && maximum >= 1 && maximum <= 500;
-  function edit() { setState('edit'); fail(''); }
+  function edit() { setState('edit'); quote(undefined); fail(''); }
   async function schedule() {
     if (!valid || pending.current || state === 'done') return;
     const publish = state === 'preview';
-    if (publish && !window.confirm('¿Publicar la versión ' + data.version + ' de ' + label + ' con ' + data.actions + ' tareas desde el ' + dayLabel + '? El reparto quedará fijo.')) return;
+    if (publish && special && !budget) return;
+    const cost = budget ? ' Empresa ' + usd(budget.companyCents) + ' de ' + usd(budget.limitCents) + ' disponibles.' : '';
+    if (publish && !window.confirm('¿Publicar la versión ' + data.version + ' de ' + label + ' con ' + data.actions + ' tareas desde el ' + dayLabel + '?' + cost + ' El reparto quedará fijo.')) return;
     pending.current = true;
     setBusy(true);
     fail('');
     try {
-      const r = await groupDraftAction({op:publish ? 'activate' : 'schedule',revision:{id,version:data.version},day,maximum,follow});
+      const r = await groupDraftAction({op:publish ? 'activate' : 'schedule',revision:{id,version:data.version},day,maximum,follow,
+        ...(publish && budget ? {expectedBudget:budget} : {})});
       if (!r.ok) { fail(r.message); setState('edit'); return; }
       if (!('count' in r) || r.count !== data.actions || r.published !== publish) throw Error();
+      if (!publish && special && !r.budget) { fail('No se pudo verificar el presupuesto. Comprueba la agenda de nuevo.'); return; }
+      quote(r.budget);
       setState(publish ? 'done' : 'preview');
     } catch {
       fail('No llegó la confirmación. Antes de repetir, revisa la agenda y el estado de la Jugada.');
@@ -53,12 +62,19 @@ function Release({id,data,start,end}:{id:string;data:ReviewSummary;start:string;
     {!!data.actions && <label className="grid gap-1">Máximo de tareas por asesor y día
       <input type="number" min={1} max={500} step={1} value={limit} className={field} onChange={e => {edit();change(e.target.value);}} />
     </label>}
-    {hasOffer && <label className="flex min-h-11 items-center gap-2">
+    {menu && <p className="w-full text-xs">Contacto desde el miércoles de la tanda hasta el domingo a las 21 h, sin seguimiento. Canje desde el jueves de 17 a 21 h.</p>}
+    {hasOffer && !menu && <label className="flex min-h-11 items-center gap-2">
       <input type="checkbox" checked={follow} onChange={e => {edit();toggle(e.target.checked);}} />
       Permitir seguimiento según la respuesta a la propuesta
     </label>}
     <p className="w-full text-xs text-zinc-300">Se descuenta la carga ya asignada en ambas marcas. El asesor puede adelantar tareas. El control conserva la atención habitual y queda fuera de la agenda.</p>
     {state === 'preview' && <p role="status" className="w-full text-amber-200">{label} · {data.actions} tareas desde el {dayLabel}. Al confirmar se fija el reparto.</p>}
+    {state === 'preview' && budget && <section aria-label="Presupuesto de la tanda" className="w-full space-y-1 rounded-xl bg-sky-950/40 p-3 text-sm">
+      <h4 className="font-semibold">Presupuesto si se usan todas las ofertas</h4>
+      <p>{menu ? 'Costo adicional para Muérdeme' : 'Aporte de VIVO'} · {usd(budget.companyCents)} de {usd(budget.limitCents)} disponibles</p>
+      {!menu && <p>Valor de los cheques · {usd(budget.valueCents)} · Aporte de asesores por cheques · {usd(budget.advisorCents)}</p>}
+      <p className="text-xs text-zinc-300">La empresa conservaría {usd(budget.limitCents-budget.companyCents)} disponibles. El sistema vuelve a validar el costo al publicar.</p>
+    </section>}
     {error && <p role="alert" className="w-full text-red-300">{error}</p>}
     <button className={primary} type="button" disabled={!valid || busy} onClick={() => void schedule()}>
       {busy ? 'Comprobando…' : state === 'preview' ? 'Cerrar reparto y publicar' : 'Comprobar agenda'}
@@ -73,7 +89,7 @@ type Props = {
 };
 
 export default function GroupDesigner({products, renderDefinition, reviewGroups}: Props) {
-  const [review, setReview] = useState<{id:string; data:ReviewSummary;release?:{start:string;end:string}}>();
+  const [review, setReview] = useState<{id:string; data:ReviewSummary;release?:ReleaseWindow;blocked?:string}>();
   const [draft, setDraft] = useState<GroupDraft>();
   const [list, setList] = useState<GroupHeader[]>();
   const [brand, setBrand] = useState<Brand>('vivo');
@@ -115,7 +131,7 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
       if ('list' in result) { setList(result.list); return true; }
       if ('review' in result) {
         if (cmd.op !== 'review' || result.review.version !== cmd.revision.version) return false;
-        setReview({id:cmd.revision.id,data:result.review,release:result.release});
+        setReview({id:cmd.revision.id,data:result.review,release:result.release,blocked:result.blocked});
         return true;
       }
       if (!('draft' in result)) return false;
@@ -177,6 +193,7 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
               <p>{g.kind === 'control' ? 'Atención habitual · sin tarea' : g.kind === 'contact' ? 'Solo saludo' : 'Saludo y propuesta · una tarea'}</p>
               {g.example && <p className="whitespace-pre-line text-sm text-zinc-300">Ejemplo · {g.example}</p>}
             </div>)}
+            {review.blocked && <p role="status" className="text-amber-200">{review.blocked}</p>}
             {review.release && <Release key={item.id + ':' + item.version} id={item.id} data={review.data} {...review.release} />}
           </section>}
         </div>)}
@@ -189,7 +206,7 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
           <option value="vivo">VIVO Fritos</option><option value="muerdeme">Muérdeme</option>
         </select>
       </label>
-      <p className="text-xs text-zinc-400">La selección usa el historial de VIVO Fritos. {brand === 'muerdeme' && 'Para Muérdeme solo prepara el diseño sobre esa cartera. Falta validar elegibilidad y disponibilidad de la marca antes de publicar.'}</p>
+      <p className="text-xs text-zinc-400">La selección usa el historial de VIVO Fritos. {brand === 'muerdeme' && 'Antes de publicar para Muérdeme se verifican la elegibilidad y las ofertas de la marca.'}</p>
       {renderDefinition(draft, busy, preview)}
       {draft && <button className={button} disabled={busy} onClick={() => go('people')}>Volver a la lista sin cambiar filtros</button>}
     </section>}

@@ -4,9 +4,36 @@
 begin;
 set local lock_timeout='2s';
 create table app_private.crm_b6_switch_v1(
- id boolean primary key check(id),enabled boolean not null default false);
+ id boolean primary key check(id),enabled boolean not null default false,
+ scoped_enabled boolean not null default false);
 insert into app_private.crm_b6_switch_v1(id) values(true);
 alter table app_private.crm_b6_batch_v1 add column allow_follow boolean;
+-- A cost certificate belongs to one immutable plan revision and one arm.
+-- unit_cents is Finance's verified upper incremental cost across eligible
+-- variants, never their retail price. No browser, service or advisor writer.
+create table app_private.crm_b6_cost_v1(
+ draft uuid not null,revision integer not null,group_key text not null,
+ unit_cents integer not null check(unit_cents>0),
+ evidence_ref text not null check(length(btrim(evidence_ref))>0),
+ valid_until timestamptz not null check(isfinite(valid_until)),
+ primary key(draft,revision,group_key),
+ foreign key(draft,revision) references app_private.crm_group_history_v1(id,version));
+alter table app_private.crm_b6_cost_v1 enable row level security;
+revoke all on app_private.crm_b6_cost_v1 from public,anon,authenticated,service_role;
+-- A reviewed amount can never change under the same revision, even when
+-- another valid certificate would also fit the approved budget.
+create function app_private.crm_b6_preserve_cost_v1() returns trigger
+language plpgsql security invoker set search_path='' as $preserve$
+begin
+ if tg_op='DELETE' or (old.draft,old.revision,old.group_key,old.unit_cents,old.evidence_ref)
+     is distinct from (new.draft,new.revision,new.group_key,new.unit_cents,new.evidence_ref)
+ then raise exception 'Revisar el costo en una versión nueva' using errcode='P6108';end if;
+ return new;
+end $preserve$;
+revoke all on function app_private.crm_b6_preserve_cost_v1() from public,anon,authenticated,service_role;
+create trigger crm_b6_preserve_cost before update or delete on app_private.crm_b6_cost_v1
+ for each row execute function app_private.crm_b6_preserve_cost_v1();
+alter table app_private.crm_b6_batch_v1 add column budget_snapshot jsonb;
 create table app_private.crm_b6_play_v1(
  play_id bigint primary key references public.crm_plays(id),
  draft uuid not null references app_private.crm_b6_batch_v1,
@@ -82,9 +109,10 @@ begin
    message_template,evaluation_window_days,starts_at,ends_at,created_by_user_id)
  values(series,def->>'name',null,rules,(src->>'metric_window')::int,
    (anchor->>'productId')::bigint,case when greeting or scoped then 1 else (anchor->>'quantity')::numeric end,
-   case when greeting then 'single' else def->>'benefitSelectionMode' end,
-   case when greeting then 'none' else def->>'purchaseRequirementMode' end,
-   case when not greeting and def->>'purchaseRequirementMode'='minimum_order' then (def->>'minimumOrderAmountUsd')::numeric end,
+   case when greeting or scoped then 'single' else def->>'benefitSelectionMode' end,
+   case when greeting then 'none' when arm ? 'cheque' then 'minimum_order'
+     when scoped then 'none' else def->>'purchaseRequirementMode' end,
+   case when arm ? 'cheque' then 15 when not (greeting or scoped) and def->>'purchaseRequirementMode'='minimum_order' then (def->>'minimumOrderAmountUsd')::numeric end,
    'once',case when greeting then 'any' else coalesce(def->>'benefitFulfillment','any') end,
    src->>'overlap_policy',def->>'benefitStackPolicy',
    nullif(btrim(def->>'advisorGuidance'),''),
@@ -106,12 +134,125 @@ begin
 end $native$;
 revoke all on function app_private.crm_b6_native_v1(uuid,jsonb,jsonb) from public,anon,authenticated,service_role;
 
+create function app_private.crm_b6_budget_v1(
+ h app_private.crm_group_history_v1,src jsonb,schedule jsonb,first_day date,follow boolean)
+returns jsonb language plpgsql security invoker set search_path='' set timezone='America/Caracas' as $budget$
+declare
+ g jsonb; brand text:=src#>>'{definition,brand}'; kind text:=src#>>'{definition,kind}';
+ lim numeric; n bigint; company numeric:=0; advisor numeric:=0; value_usd numeric:=0;
+ standard numeric:=0; price numeric; cert record; proof jsonb:='{}'; thursday date;
+ campaign_end timestamptz; cfg jsonb; entry jsonb; graph jsonb; doc jsonb; flavor text;
+ flavors text[]:='{}'; bottle jsonb; used_menu jsonb; side_ref jsonb; fries jsonb;
+begin
+ if not exists(select from app_private.crm_b6_switch_v1 where enabled and scoped_enabled)
+   then raise exception 'Ofertas especiales desactivadas' using errcode='P6107';end if;
+ if jsonb_typeof(src#>'{definition,plannedBudgetUsd}') is distinct from 'number' then
+   raise exception 'Falta presupuesto de empresa' using errcode='P6108';end if;
+ lim:=(src#>>'{definition,plannedBudgetUsd}')::numeric*100;
+ if lim<=0 or lim<>trunc(lim) or lim>9007199254740991 then
+   raise exception 'Revisa el presupuesto en centavos' using errcode='P6108';end if;
+ for g in select x from jsonb_array_elements(h.plan->'groups') x loop
+   select count(*) into n from jsonb_array_elements(h.assignments) a where a->>'groupId'=g->>'id';
+   if not g ?| array['cheque','menuOffer'] then
+     if g->>'kind'='benefit' then
+       if brand is distinct from 'vivo' then raise exception 'Modalidad incompatible' using errcode='P6109';end if;
+       select case when src#>>'{definition,benefitSelectionMode}'='multiple' then sum(cost) else max(cost) end
+       into price from (select (b->>'quantity')::numeric*(b->>'unitCompanyCostUsd')::numeric cost
+         from jsonb_array_elements(g->'benefits') b) v;
+       if price is null or price<0 then raise exception 'Costo sin comprobar' using errcode='P6108';end if;
+       standard:=standard+round(n*price*100);
+     end if;
+     continue;
+   end if;
+   if g->>'kind' is distinct from 'benefit' or g->'benefits' is distinct from '[]'::jsonb
+     or (g ? 'cheque' and g ? 'menuOffer') or nullif(g->'coupon','null') is not null then
+     raise exception 'Mezcla de modalidades' using errcode='P6109';end if;
+   if g ? 'cheque' then
+     if brand is distinct from 'vivo' or kind is null or kind not in ('new_client','reconnect')
+        or coalesce(src#>>'{rules_snapshot,play_type}',kind)<>kind
+        or g->'cheque' is distinct from jsonb_build_object('kind',kind,'version',1,'minimumCents',1500,'valueCents',400)
+       then raise exception 'Cheque fuera de segmento' using errcode='P6109';end if;
+     company:=company+300*n;advisor:=advisor+100*n;value_usd:=value_usd+400*n;
+     continue;
+   end if;
+   cfg:=g->'menuOffer';
+   if brand is distinct from 'muerdeme' or follow or coalesce(cfg->>'arm','') not in ('A','B')
+     or coalesce(cfg->>'weekStartsOn','') !~ '^2027-01-(07|14|21|28)$'
+     or jsonb_typeof(cfg->'burgers') is distinct from 'array' or jsonb_array_length(cfg->'burgers')<>4
+     or (thursday is not null and thursday<>(cfg->>'weekStartsOn')::date)
+     then raise exception 'Revisa modalidad y semana' using errcode='P6109';end if;
+   thursday:=(cfg->>'weekStartsOn')::date;
+   campaign_end:= (thursday+3)+time '21:00';
+   if first_day not between thursday-1 and thursday+3 or clock_timestamp()>=campaign_end
+      or (src->>'starts_at')::timestamptz>thursday+time '17:00' or (src->>'ends_at')::timestamptz<campaign_end
+      or exists(select from jsonb_each_text(schedule) s where s.value::date not between thursday-1 and thursday+3)
+      then raise exception 'Agenda fuera de la semana del piloto' using errcode='P6109';end if;
+   select unit_cents,evidence_ref,valid_until into cert from app_private.crm_b6_cost_v1
+      where draft=h.id and revision=h.version and group_key=g->>'id' and valid_until>=campaign_end for share;
+   if not found then raise exception 'Falta validar el costo incremental' using errcode='P6108';end if;
+   proof:=proof||jsonb_build_object(g->>'id',to_jsonb(cert)||jsonb_build_object('count',n));
+   company:=company+cert.unit_cents::numeric*n;
+   if used_menu is not null and used_menu is distinct from cfg->'burgers'
+     then raise exception 'Versiones del menú distintas' using errcode='P6109';end if;
+   if used_menu is null then
+     used_menu:=cfg->'burgers';
+     for entry in select x from jsonb_array_elements(used_menu) x loop
+       graph:=public.muerdeme_order_menu_graph_v1((entry->>'entryId')::uuid);
+       select e->'document' into strict doc from jsonb_array_elements(graph->'entries') e
+         where e->'entryId'=entry->'entryId' and e->'revision'=entry->'revision'
+           and e->'productId'=entry->'productId' and e#>>'{document,kind}'='burger'
+           and e#>'{document,archived}'='false'::jsonb;
+       flavor:=btrim(doc->>'name');
+       if graph->'salesEnabled' is distinct from 'true'::jsonb or flavor is null
+         or flavor not in ('Big Tasty','Cheeseburger','Muérdeme','Oklahoma') or flavor=any(flavors)
+         or exists(select from generate_series(1,2) i cross join (values(true),(false)) f(side)
+           where (select count(*) from jsonb_array_elements(doc->'variants') v
+             where v#>'{burger,pattyCount}'=to_jsonb(i) and (v->>'priceUsd')::numeric>0
+               and case when side then v#>'{burger,includedFries,quantity}'='1'::jsonb
+                 else v#>'{burger,includedFries}'='null'::jsonb end)<>1)
+         then raise exception 'Menú no certificado' using errcode='P6109';end if;
+       -- Certify both possible sides, not just a label in the burger.
+       -- Check positive retail deltas separately from Finance's cost.
+       if exists(select from jsonb_array_elements(doc->'variants') promoted
+         join jsonb_array_elements(doc->'variants') plain on plain#>'{burger,includedFries}'='null'::jsonb
+           and (case when promoted#>'{burger,includedFries}'='null'::jsonb
+             then promoted#>>'{burger,pattyCount}'='2' and plain#>>'{burger,pattyCount}'='1'
+             else promoted#>'{burger,pattyCount}'=plain#>'{burger,pattyCount}' end)
+         where (promoted->>'priceUsd')::numeric<=(plain->>'priceUsd')::numeric)
+       then raise exception 'Diferencia de precio no válida' using errcode='P6109';end if;
+       for side_ref in select distinct v#>'{burger,includedFries}' from jsonb_array_elements(doc->'variants') v
+          where v#>'{burger,includedFries}'<>'null'::jsonb loop
+         fries:=app_private.muerdeme_order_resolve_v1(graph,side_ref,'fries');
+         if fries#>>'{entry,productId}' is null or fries#>'{entry,document,archived}' is distinct from 'false'::jsonb
+           then raise exception 'Papas no verificadas' using errcode='P6109';end if;
+       end loop;
+       flavors:=array_append(flavors,flavor);
+     end loop;
+   end if;
+   if cfg->>'arm'='B' then
+     select app_private.muerdeme_vivo_drink_entry_v1(p.id) into strict bottle from public.products p
+       where p.id=222 and p.sku='COKE355ML' and p.is_active for share;
+     if bottle->>'entryId' is distinct from 'vivo:222' or jsonb_array_length(bottle#>'{sharedStock,lines}') is distinct from 1
+       or (bottle#>'{sharedStock,lines}' @> '[{"inventoryItemId":115,"quantity":1}]') is not true
+       then raise exception 'Bebida sin validar' using errcode='P6109';end if;
+   end if;
+ end loop;
+ if standard+company>lim then raise exception 'Presupuesto insuficiente' using errcode='P6108';end if;
+ return jsonb_build_object('companyCents',company+standard,'advisorCents',advisor,
+   'valueCents',value_usd,'limitCents',lim,'standardCents',standard,'proof',proof);
+exception when no_data_found or too_many_rows or data_exception or undefined_function or undefined_table then
+ raise exception 'No se pudo verificar el menú o las condiciones' using errcode='P6109';
+end $budget$;
+revoke all on function app_private.crm_b6_budget_v1(app_private.crm_group_history_v1,jsonb,jsonb,date,boolean)
+ from public,anon,authenticated,service_role;
+
 create function app_private.crm_b6_activate_v1(
  p_id uuid,p_version int,p_day date,p_max int,p_follow boolean,p_preview boolean default false)
 returns jsonb language plpgsql security definer set search_path='' set timezone='America/Caracas' as $launch$
 declare
  h app_private.crm_group_history_v1%rowtype; src jsonb; arm jsonb; until_at timestamptz;
  job record; j record; n int; created int:=0; schedule jsonb; target int; projected numeric:=0;
+ budget jsonb; report jsonb:='{}'; scoped boolean;
  stamp timestamptz:=statement_timestamp(); rate numeric; summary jsonb; retry boolean;
 begin
  perform from public.profiles p join public.user_roles r on r.user_id=p.id
@@ -152,7 +293,9 @@ begin
      if not exists(select from app_private.crm_b6_batch_v1 where draft=p_id and allow_follow=p_follow)
        then raise exception 'Cambió el seguimiento del cierre' using errcode='P6004';end if;
      select count(*) into n from app_private.crm_b6_queue_v1(p_id);
-     return jsonb_build_object('ok',true,'count',n);
+     select budget_snapshot into budget from app_private.crm_b6_batch_v1 where draft=p_id;
+     if budget is not null then report:=jsonb_build_object('budget',budget-'proof'-'standardCents');end if;
+     return jsonb_build_object('ok',true,'count',n)||report;
    end if;
    update app_private.crm_b6_batch_v1 set allow_follow=p_follow where draft=p_id;
  end if;
@@ -195,10 +338,12 @@ begin
    and p.pos>s.through_day-s.available and p.pos<=s.through_day;
  if (select count(*) from jsonb_object_keys(schedule))<>n or p_day::timestamptz>=until_at
    then raise exception 'La agenda acumulada excede la vigencia operativa' using errcode='P6005';end if;
- -- A reviewed quote is not a redeemable instrument. Never partially publish
- -- a mixed batch or silently substitute a classic product for a special offer.
  if exists(select from jsonb_array_elements(h.plan->'groups') g where g ? 'cheque' or g ? 'menuOffer')
-   then raise exception 'Oferta pendiente de integración con el pedido' using errcode='P6107';end if;
+ then
+   budget:=app_private.crm_b6_budget_v1(h,src,schedule,p_day,p_follow);
+   report:=jsonb_build_object('budget',budget-'proof'-'standardCents');
+   if not p_preview then update app_private.crm_b6_batch_v1 set budget_snapshot=budget where draft=p_id;end if;
+ end if;
  if jsonb_array_length(h.assignments)=0 or coalesce(src#>>'{definition,recurrenceMode}','once')<>'once'
     or nullif(src#>'{rules_snapshot,coupon_draft}','null'::jsonb) is not null
     or nullif(btrim(src#>>'{definition,name}'),'') is null
@@ -213,14 +358,15 @@ begin
         or nullif(g->'coupon','null'::jsonb) is not null
         or (g->>'kind'='contact' and (g->'benefits'<>'[]' or char_length(g->>'message')>500
             or g->>'message' ~* '(\{beneficio\}|\[beneficio\])'))
-        or (g->>'kind'='benefit' and jsonb_array_length(g->'benefits') not between 1 and 8)))
+        or (g->>'kind'='benefit' and not g ?| array['cheque','menuOffer']
+           and jsonb_array_length(g->'benefits') not between 1 and 8)))
  then raise exception 'Modalidad pendiente de validación' using errcode='P6006';end if;
  if src#>>'{definition,brand}'='muerdeme' and exists(
    select from jsonb_array_elements(h.plan->'groups') g join jsonb_array_elements(h.assignments) a on a->>'groupId'=g->>'id'
-   where g->>'kind'='benefit')
+   where g->>'kind'='benefit' and not g ? 'menuOffer')
  then raise exception 'Revisar la variante del menú de Muérdeme' using errcode='P6103';end if;
  -- A nonempty all-control assignment needs only the private pin and no CRM writes.
- if p_preview or n=0 then return jsonb_build_object('ok',true,'count',n);end if;
+ if p_preview or n=0 then return jsonb_build_object('ok',true,'count',n)||report;end if;
 
  for arm in select g from jsonb_array_elements(h.plan->'groups') g
    where g->>'kind' in ('contact','benefit') and exists(
@@ -251,11 +397,13 @@ begin
  for j in select * from app_private.crm_b6_play_v1 where draft=p_id order by play_id loop
    summary:=public.crm_refresh_play_preview_summary_v1(j.play_id);
    projected:=projected+(summary->>'projected_cost_max_usd')::numeric;
-   if j.kind='benefit' then
+   select p.rules_snapshot @> '{"b6_scoped":true}'::jsonb into strict scoped from public.crm_plays p where p.id=j.play_id;
+   if j.kind='benefit' and not scoped then
      perform public.crm_confirm_play_v1(j.play_id);
    else
      -- The legacy confirm RPC intentionally rejects zero options. Keep it
-     -- unchanged. Greeting-only has no products to price or coupon to issue.
+     -- unchanged. A greeting and a scoped offer have no legacy product.
+     if scoped then perform app_private.crm_b6_validate_offer_v1(j.play_id);end if;
      if exists(select from public.crm_play_members m where m.play_id=j.play_id and (
        app_private.crm_play_has_overlap_conflict_v1(j.play_id,m.client_id)
        or app_private.crm_had_excluded_offer_v1(m.client_id,(src->>'starts_at')::timestamptz,src->'rules_snapshot')
@@ -271,6 +419,9 @@ begin
    if not found then raise exception 'No se pudo compartir la jugada' using errcode='P6007';end if;
  end loop;
  -- A single private budget, never multiplied by the number of operational arms.
+ if budget is not null and (projected*100 is distinct from (budget->>'standardCents')::numeric
+    or budget is distinct from app_private.crm_b6_budget_v1(h,src,schedule,p_day,p_follow))
+   then raise exception 'Cambió el presupuesto' using errcode='P6108';end if;
  if projected is null or projected>(src#>>'{definition,plannedBudgetUsd}')::numeric
    then raise exception 'Revisar el presupuesto común' using errcode='P6007';end if;
  for job in select m.id,q.advisor,q.brand,q.step,(schedule->>q.client::text)::date work_day
@@ -290,7 +441,7 @@ begin
  end loop;
  if created<>n or clock_timestamp()>=until_at or clock_timestamp()::date<>current_date
    then raise exception 'Entrega incompleta o fuera de plazo' using errcode='P6007';end if;
- return jsonb_build_object('ok',true,'count',created);
+ return jsonb_build_object('ok',true,'count',created)||report;
 end $launch$;
 create function public.crm_b6_activate_v1(
  p_id uuid,p_version int,p_day date,p_max int,p_follow boolean,p_preview boolean default false)

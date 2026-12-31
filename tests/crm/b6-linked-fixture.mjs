@@ -1,5 +1,5 @@
-// Only synthetic fixtures may reach this integration. Public activation remains
-// blocked by P6107. Seed a frozen private LC draft through the internal primitives.
+// Isolated writer tests use the internal primitives. Public activation tests
+// reuse only the writer setup and the subsequent authenticated B4 actions.
 import {randomUUID} from 'node:crypto';
 import {setupActivation,asRole,group,draft} from './b6-activation-fixture.mjs';
 import {actor,installCycle,installStock,row} from './b6-cycle-fixture.mjs';
@@ -28,6 +28,11 @@ export async function setupLinked(db,kind='reconnect'){
  const target=await row(db,'select id::int mid,client_id::int client,advisor_id_snapshot advisor from crm_play_members where play_id=$1 order by id limit 1',[pid]);
  await db.query("insert into app_private.crm_b4_work_v1(mid,advisor,contact_only,allow_follow) values($1,$2,false,true)",[target.mid,target.advisor]);
  await db.query("select app_private.crm_b4_plan_task_v1($1,'launched',current_date,'schedule')",[target.mid]);
+ const restoreWriters=await installLinkedWriters(db);
+ return confirmLinked(db,target,restoreWriters);
+}
+
+export async function installLinkedWriters(db){
  await installCycle(db);
  await installStock(db);
  await installWriters(db);
@@ -50,6 +55,10 @@ export async function setupLinked(db,kind='reconnect'){
  assert.ok(start>0);
  await db.exec(base.slice(start,base.indexOf(';',start)+1));
  assert.equal((await row(db,"select has_function_privilege('authenticated','app_private.crm_b6_finish_created_v1(bigint,uuid)','execute') ok")).ok,false);
+ return restoreWriters;
+}
+
+export async function confirmLinked(db,target,restoreWriters){
  await actor(db,target.advisor);
  for(const [v,step] of [[1,'contact'],[2,'launched']]){
    const {r}=await asRole(db,'authenticated',()=>row(db,"select public.crm_b4_record_v1($1,$2,$3,null,null) r",[target.mid,v,step]));

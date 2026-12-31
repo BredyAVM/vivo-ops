@@ -14,17 +14,17 @@ const plans={
 
 // One synthetic order per arm, from native B2 creation to a legitimate refund
 // of a pre-existing excess. Kitchen status and delivery event are fixture inputs.
-export async function exerciseMenuRefund(db,arm,entryId,tick){
+export async function exerciseMenuRefund(db,arm,entryId,tick,{memberId=41,clientId=1}={}){
   assert.ok(db instanceof PGlite);
   const plan=plans[arm];
   await installMenuStock(db);
   const actor=id=>db.query("select set_config('request.jwt.claim.sub',$1,false)",[user(id)]);
   const lines=(await writerLines(db,20)).filter(i=>[12,13,15,plan.id].includes(Number(i.id)));
   const extra=await scalar(db,'select extra_fields v from orders where id=20');
-  const fields={...extra,b6_request:{memberId:41,entryId,variantKey:plan.key}};
+  const fields={...extra,b6_request:{memberId,entryId,variantKey:plan.key}};
   const create=key=>asRole(db,'authenticated',()=>scalar(db,`select public.advisor_create_order_contact_v1(
-    $1,1,'pickup',$2,$3,null,null,null,null,$4,$5,null,'client',null,null) v`,
-    [key,plan.gross,plan.bs,fields,JSON.stringify(lines)]));
+    $1,$6,'pickup',$2,$3,null,null,null,null,$4,$5,null,'client',null,null) v`,
+    [key,plan.gross,plan.bs,fields,JSON.stringify(lines),clientId]));
   const key=randomUUID();
   const order=await create(key);
   assert.deepEqual([order.orderId,order.totalUsd,order.totalBs],[601,plan.net,plan.local]);
@@ -32,7 +32,7 @@ export async function exerciseMenuRefund(db,arm,entryId,tick){
   await assert.rejects(create(randomUUID()),{code:'P6210'});
   const receipt=()=>scalar(db,`select jsonb_build_array(total_usd,total_bs_snapshot,extra_fields#>'{pricing,b6_credit}',
     r.evidence->'bottleItem',r.evidence->'certificate') v from orders o
-    join app_private.crm_b6_reservation_v1 r on r.order_id=o.id where o.id=601 and r.member_id=41`);
+    join app_private.crm_b6_reservation_v1 r on r.order_id=o.id where o.id=601 and r.member_id=$1`,[memberId]);
   const saved=await receipt();
   const basket=await writerLines(db,601);
   const bottles=basket.filter(i=>Number(i.product_id)===222);
@@ -40,9 +40,9 @@ export async function exerciseMenuRefund(db,arm,entryId,tick){
   assert.equal(Number(basket.find(i=>Number(i.product_id)===1).line_total_usd),14);
   const certificate=await scalar(db,`select id v from app_private.muerdeme_inventory_certificates where order_id=601`);
   assert.deepEqual(saved,[plan.net,plan.local,{baseCents:Math.round(plan.gross*100),creditCents:plan.credit,
-    creditBsCents:plan.creditBs,totalCents:Math.round(plan.net*100),memberId:41,brand:'muerdeme',revision:1},
+    creditBsCents:plan.creditBs,totalCents:Math.round(plan.net*100),memberId,brand:'muerdeme',revision:1},
     arm==='B'?Number(bottles[0].id):null,certificate]);
-  const patch={client_id:1,attributed_advisor_id:user(2),source:'advisor',status:'created',fulfillment:'pickup',
+  const patch={client_id:clientId,attributed_advisor_id:user(2),source:'advisor',status:'created',fulfillment:'pickup',
     extra_fields:fields,notes:'Entrega local de ensayo'};
   await actor(4);
   const edit=await asRole(db,'authenticated',()=>writerEdit(db,{id:601,items:basket,patch}));
@@ -61,7 +61,7 @@ export async function exerciseMenuRefund(db,arm,entryId,tick){
   const finances=()=>scalar(db,`select jsonb_build_array(total_usd,confirmed_paid_usd,pending_usd,overpaid_usd) v
     from public.get_order_financial_state(601)`);
   const check=async state=>{
-    const reservation=await scalar(db,'select app_private.crm_b6_reconcile_order_v1(601,41) v');
+    const reservation=await scalar(db,'select app_private.crm_b6_reconcile_order_v1(601,$1) v',[memberId]);
     assert.equal(reservation.state,state);
     assert.equal(reservation.redeemable,false);
     assert.deepEqual(await receipt(),saved);
@@ -123,10 +123,10 @@ export async function exerciseMenuRefund(db,arm,entryId,tick){
   await assert.rejects(create(randomUUID()),{code:'P6204'});
   assert.equal(await scalar(db,"select count(*)::int v from orders where id>=601"),1);
   assert.equal(await scalar(db,"select count(*)::int v from app_private.order_first_contact_v1 where order_id=601"),1);
-  assert.equal(await scalar(db,"select count(*)::int v from app_private.crm_b6_reservation_v1 where member_id=41"),1);
+  assert.equal(await scalar(db,"select count(*)::int v from app_private.crm_b6_reservation_v1 where member_id=$1",[memberId]),1);
   assert.equal(await scalar(db,"select count(*)::int v from test_inventory_issues where order_id=601 and not resolved"),0);
   await stock(sold);
   assert.deepEqual(await receipt(),saved);
-  assert.deepEqual((await scalar(db,'select history v from app_private.crm_b6_reservation_v1 where member_id=41')).map(e=>e.state),
+  assert.deepEqual((await scalar(db,'select history v from app_private.crm_b6_reservation_v1 where member_id=$1',[memberId])).map(e=>e.state),
     ['reserved','delivered','review']);
 }

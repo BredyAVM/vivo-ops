@@ -1024,7 +1024,7 @@ function PlayDefinitionForm({
                 </div>
               ) : null}
             </div>
-            <Field label="Presupuesto disponible USD" hint="Opcional">
+            <Field label="Presupuesto disponible USD" hint={groupMode ? 'Necesario para publicar cheques y ofertas de Muérdeme' : 'Opcional'}>
               <input
                 className={inputClass}
                 type="number"
