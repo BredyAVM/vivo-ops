@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useContext, useEffect, useRef, useState, useTransition } from 'react';
+import { GoalsVisibility } from '../GoalsVisibility';
 import { saveDailyTask } from '@/app/app/daily-task-actions';
 import type { AgendaData, Task } from '@/lib/daily-tasks/model';
 
@@ -72,6 +73,7 @@ function organize(data: AgendaData, brand: string) {
 }
 
 export default function Agenda({ data }: { data: AgendaData }) {
+  const showGoals = useContext(GoalsVisibility);
   const router = useRouter();
   const [brand, setBrand] = useState('');
   const [busy, start] = useTransition();
@@ -174,7 +176,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
         <h1 className="text-xl font-semibold tracking-tight">Tareas</h1>
         <p className="mt-1 text-xs text-[#B2BDCF]">{from === until ? label(from) : label(from) + ' – ' + label(until)}</p>
       </div>
-      <Link href="/app/advisor/commissions" prefetch={false} className={control + ' flex items-center ' + focus}>Ver Metas</Link>
+      {showGoals && <Link href="/app/advisor/commissions" prefetch={false} className={control + ' flex items-center ' + focus}>Ver Metas</Link>}
       <button type="button" className={control + ' ' + focus} disabled={busy}
         onClick={() => start(() => router.refresh())}>Actualizar</button>
       <select aria-label="Filtrar por marca" value={brand} onChange={e => setBrand(e.target.value)}

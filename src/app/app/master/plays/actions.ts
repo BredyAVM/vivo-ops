@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
 import { decodeMenuEditor } from '@/lib/brands/menu-model';
+import { reviewGroupDraft, type ReviewSummary } from '@/lib/crm/play-group-review';
 import { catalogMatches, prepareDistribution, type Brand, type GroupDraft, type GroupPlan, type GroupHeader, type Revision } from '@/lib/crm/play-group-plan';
 import { requireAdminContext, requireMasterOrAdminContext } from '@/lib/auth';
 import { allowsCrmCatalogProduct } from '@/lib/crm/play-order';
@@ -406,11 +407,12 @@ async function insertPlayBenefitUpgrades(
 type GroupCommand =
   | { op: 'list' }
   | { op: 'get'; id: string }
+  | { op: 'review'; revision: Revision }
   | { op: 'preview'; input: SavePlayDraftInput; brand: Brand; revision?: Revision }
   | { op: 'save'; revision: Revision; excluded: number[]; plan: GroupPlan | null };
 
 export async function groupDraftAction(cmd: GroupCommand): Promise<
-  { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] } | { ok: false; message: string }
+  { ok: true; draft: GroupDraft } | { ok: true; list: GroupHeader[] } | { ok: true; review: ReviewSummary } | { ok: false; message: string }
 > {
   if (process.env.VIVO_PLAY_GROUPS !== '1') return { ok: false, message: 'Los borradores de grupos están desactivados.' };
   const ctx = await requireAdminContext();
@@ -456,18 +458,22 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
         id:revision?.id, version:revision?.version});
       return { ok:true, draft };
     }
-    if (cmd.op !== 'save') throw Error('Acción no disponible.');
+    if (cmd.op !== 'save' && cmd.op !== 'review') throw Error('Acción no disponible.');
+    if (cmd.op === 'review' && process.env.VIVO_B6_REVIEW !== '1') throw Error('Revisión no disponible.');
     const {id, version} = cmd.revision;
     const cut = await rpc<GroupDraft>({op:'get', id});
     if (cut.version !== version) throw Error('Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.');
-    const {original, assignments, products} = prepareDistribution(cut, cmd.excluded, cmd.plan);
-    if (cut.definition.recurrenceMode === 'daily' && cmd.plan?.groups.some(g => g.coupon || g.benefits.length > 1))
+    const {excluded,plan} = cmd.op === 'review' ? cut : cmd;
+    const {original, assignments, products} = prepareDistribution(cut, excluded, plan);
+    if (cut.definition.recurrenceMode === 'daily' && plan?.groups.some(g => g.coupon || g.benefits.length > 1))
       throw Error('La recurrencia diaria admite un solo beneficio por grupo y excluye los cupones de uso único.');
+    const names = new Map<number,string>();
     if (products.length) {
       const { data: rows, error } = await ctx.supabase.from('products')
         .select('id,name,type,extra_fields,inventory_group').in('id',products).eq('is_active',true).in('type',[...BENEFIT_PRODUCT_TYPES]);
       if (error || !rows || rows.length !== products.length) throw Error('Verifica que todos los productos sigan disponibles.');
       for (const row of rows) {
+        names.set(Number(row.id),row.name);
         if (!allowsCrmCatalogProduct(row) || !catalogMatches(cut.definition.brand, row.extra_fields?.commercial_brand, row.inventory_group))
           throw Error('Revisa el catálogo de la marca antes de guardar.');
         if (cut.definition.brand === 'muerdeme' && row.extra_fields?.commercial_brand !== 'muerdeme') {
@@ -480,7 +486,16 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
         }
       }
     }
-    const draft = await rpc<GroupDraft>({op:'save', id, version, excluded:cmd.excluded, plan:cmd.plan, original, assignments});
+    if (cmd.op === 'review') {
+      if (!plan) throw Error('Guarda primero la distribución en grupos.');
+      // Use the authenticated session for these checks, never the service client.
+      const {data,error} = await ctx.supabase.rpc('crm_b6_review_v1', {p_id:id,p_version:version});
+      if (error?.code === 'P6003') throw Error('Cambió el público, un asesor o una preferencia. Vuelve a probar los filtros.');
+      if (error?.code === 'P6002') throw Error('Revisa la marca y la vigencia del borrador.');
+      if (error || !data) throw Error('No se pudo verificar esta versión. Actualiza los borradores.');
+      return {ok:true,review:reviewGroupDraft(cut,data,names).summary};
+    }
+    const draft = await rpc<GroupDraft>({op:'save', id, version, excluded, plan, original, assignments});
     return {ok:true,draft};
   } catch (error) {
     return {ok:false, message:error instanceof Error && !(error instanceof TypeError) ? error.message : 'No se pudo verificar la configuración.'};

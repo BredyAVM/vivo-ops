@@ -39,6 +39,8 @@ const choose=(id,command,brand='all',channel='all')=>`
 const initialChoices=choose(2,'exclude')+choose(3,'withdraw','vivo','whatsapp')+
   choose(11,'withdraw','muerdeme','whatsapp')+choose(5,'withdraw','vivo','call');
 
+export { stateFixture, choose, initialChoices, preview };
+
 // Load only specific routine definitions from the local migrations. No historical
 // data repairs, event jobs or external connections. Billing and notices are absent.
 const files=readdirSync(new URL('../../supabase/migrations/',import.meta.url));

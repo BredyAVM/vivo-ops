@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { type ReactNode, useMemo, useState } from 'react';
+import { GoalsVisibility } from './GoalsVisibility';
 import { sanitizeAdvisorReturnTo } from '@/lib/advisor-navigation';
 import AdvisorInboxBell from './AdvisorInboxBell';
 import AdvisorPendingLink from './AdvisorPendingLink';
@@ -171,7 +172,9 @@ export default function AdvisorShell(props: AdvisorShellProps) {
           ) : null}
         </header>
 
-        <main className="advisor-safe-content flex-1 px-4 py-4">{children}</main>
+        <main className="advisor-safe-content flex-1 px-4 py-4">
+          <GoalsVisibility.Provider value={receivesCommissions}>{children}</GoalsVisibility.Provider>
+        </main>
       </div>
     </div>
   );

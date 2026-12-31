@@ -517,6 +517,7 @@ export default async function MasterPlaysPage({ searchParams }: { searchParams?:
       roles={ctx.roles}
       canPlan={canPlan}
       grouping={grouping}
+      reviewGroups={grouping && process.env.VIVO_B6_REVIEW === '1'}
       plays={plays}
       selectedPlay={createMode ? null : selectedPlay}
       benefits={benefits}

@@ -218,6 +218,7 @@ export type MasterPlayAdvisorMonitor = {
 type Props = {
   canPlan?: boolean;
   grouping?: boolean;
+  reviewGroups?: boolean;
   today: string;
   roles: string[];
   plays: MasterPlay[];
@@ -1935,6 +1936,7 @@ export default function MasterPlaysClient({
   roles,
   canPlan,
   grouping,
+  reviewGroups,
   plays,
   selectedPlay,
   benefits,
@@ -2044,7 +2046,7 @@ export default function MasterPlaysClient({
   }
 
   if (canPlan && grouping && roles.includes('admin')) {
-    return <GroupDesigner products={benefits} renderDefinition={(initial, busy, submit) => (
+    return <GroupDesigner reviewGroups={reviewGroups} products={benefits} renderDefinition={(initial, busy, submit) => (
       <PlayDefinitionForm key={initial?.id ?? 'new'} play={null} groupMode initial={initial}
         plays={plays} benefits={benefits} historyProducts={historyProducts}
         activeAdvisors={activeAdvisors} busy={busy} onSubmit={submit} />

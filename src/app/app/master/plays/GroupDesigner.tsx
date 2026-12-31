@@ -6,17 +6,20 @@ import { catalogMatches, type Brand, type GroupDraft, type GroupHeader, type Gro
 import type { PlayBenefit } from './MasterPlaysClient';
 import { groupDraftAction, type SavePlayDraftInput } from './actions';
 import PlayGroupPanel from './PlayGroupPanel';
+import type { ReviewSummary } from '@/lib/crm/play-group-review';
 
 const card = 'space-y-3 rounded-2xl border border-[#30303B] bg-[#121218] p-4';
 const button = 'min-h-11 rounded-lg border border-[#40404D] px-3 text-xs hover:border-yellow-300 disabled:opacity-40';
 const primary = button + ' bg-[#FFFF00] text-black font-semibold';
 const field = 'min-h-11 min-w-0 rounded-lg border border-[#40404D] bg-[#0B0B0D] px-3 text-sm';
 type Props = {
+  reviewGroups?: boolean;
   products: PlayBenefit[];
   renderDefinition: (initial: GroupDraft | undefined, busy: boolean, submit: (input: SavePlayDraftInput) => void) => ReactNode;
 };
 
-export default function GroupDesigner({products, renderDefinition}: Props) {
+export default function GroupDesigner({products, renderDefinition, reviewGroups}: Props) {
+  const [review, setReview] = useState<{id:string; data:ReviewSummary}>();
   const [draft, setDraft] = useState<GroupDraft>();
   const [list, setList] = useState<GroupHeader[]>();
   const [brand, setBrand] = useState<Brand>('vivo');
@@ -48,6 +51,7 @@ export default function GroupDesigner({products, renderDefinition}: Props) {
   async function request(cmd: Parameters<typeof groupDraftAction>[0], next: typeof step) {
     if (pending.current) return false;
     pending.current = true;
+    setReview(undefined);
     setBusy(true);
     fail('');
     notify('');
@@ -55,6 +59,11 @@ export default function GroupDesigner({products, renderDefinition}: Props) {
       const result = await groupDraftAction(cmd);
       if (!result.ok) { fail(result.message); heading.current?.focus(); return false; }
       if ('list' in result) { setList(result.list); return true; }
+      if ('review' in result) {
+        if (cmd.op !== 'review' || result.review.version !== cmd.revision.version) return false;
+        setReview({id:cmd.revision.id,data:result.review});
+        return true;
+      }
       const record = result.draft;
       setList(undefined);
       setDraft(record);
@@ -98,9 +107,23 @@ export default function GroupDesigner({products, renderDefinition}: Props) {
       {notice && <p role="status" className="text-emerald-300">{notice}</p>}
       {list && <section className={card}>
         {!list.length && <p>No hay borradores guardados.</p>}
-        {list.map(item => <button key={item.id} className={button + ' block w-full text-left'} disabled={busy}
+        {list.map(item => <div key={item.id} className="space-y-2">
+          <button className={button + ' block w-full text-left'} disabled={busy}
           onClick={() => { if (window.confirm('¿Abrir esta versión y descartar cambios sin guardar?')) void request({op:'get',id:item.id}, 'people'); }}>
-          {item.name} · v{item.version}</button>)}
+          {item.name} · v{item.version}</button>
+          {reviewGroups && <button type="button" disabled={busy} className={button}
+            onClick={() => void request({op:'review',revision:{id:item.id,version:item.version}},step)}>
+            Revisar distribución guardada · v{item.version}</button>}
+          {review?.id === item.id && review.data.version === item.version && <section aria-label="Revisión del borrador guardado" className={card}>
+            <h3 role="status">{review.data.brand === 'vivo' ? 'VIVO' : 'Muérdeme'} · {review.data.total} participantes · {review.data.actions} tareas previstas</h3>
+            <p className="text-xs text-amber-200">Solo versión guardada. No incluye ediciones pendientes. No se crearon tareas ni se habilitaron beneficios.</p>
+            {review.data.groups.map(g => <div key={g.name} className="break-words rounded-lg bg-zinc-950 p-3">
+              <strong>{g.name} · {g.count}</strong>
+              <p>{g.kind === 'control' ? 'Atención habitual · sin tarea' : g.kind === 'contact' ? 'Solo saludo' : 'Saludo y propuesta · una tarea'}</p>
+              {g.example && <p className="whitespace-pre-line text-sm text-zinc-300">Ejemplo · {g.example}</p>}
+            </div>)}
+          </section>}
+        </div>)}
       </section>}
     </header>
     {step === 'filters' && <section className={card}>
