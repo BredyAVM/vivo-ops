@@ -24,10 +24,22 @@ test('LC · conservar promesa, conciliar por Admin, reaplicar una vez y mantener
    const replace=(request=randomUUID())=>create({request});
    const state=()=>row(db,`select state,recovery_ref,revision,history,evidence from ${table} where order_id=$1`,[id]);
    const original=await state();
+   const agenda=async()=>{
+     const {data}=await asRole(db,'authenticated',()=>row(db,"select public.crm_b4_agenda_v1(jsonb_build_object('op','list','scope','advisor','from',current_date,'until',current_date)) data"));
+     assert.ok(data?.tasks);
+   };
+   const follow=()=>row(db,`select w.closed,
+      (select count(*)::int from app_private.crm_b4_link_v1 l join app_private.daily_tasks_v1 t on t.id=l.task
+        where l.member=w.mid and l.live and t.status='open' and l.step='follow_up') pending,
+      (select count(*)::int from app_private.crm_b4_history_v1 h where h.mid=w.mid and h.step='withdraw') retired
+     from app_private.crm_b4_work_v1 w where w.mid=$1`,[mid]);
+   assert.deepEqual(await follow(),{closed:false,pending:1,retired:0});
    await actor(db,uid(1));
    await assert.rejects(approve(),{code:'P6403'});
    await db.query("update orders set status='cancelled' where id=$1",[id]);
    await actor(db,target.advisor);
+   await agenda();
+   assert.deepEqual(await follow(),{closed:true,pending:0,retired:1});
    await assert.rejects(replace(),{code:'P6401'});
    for(const profile of [target.advisor,uid(4),uid(6)]){
      await actor(db,profile);
@@ -45,6 +57,13 @@ test('LC · conservar promesa, conciliar por Admin, reaplicar una vez y mantener
    assert.deepEqual([hold.state,hold.recovery_ref,hold.history.length],['cancelled',ref,3]);
    assert.deepEqual(hold.evidence,original.evidence);
    await actor(db,target.advisor);
+   // Alternative closure in the isolated fixture. An approved cancellation
+   // never overrides another reason for withdrawing a follow-up.
+   await db.exec('begin');
+   try{
+     await db.query("update app_private.crm_b4_history_v1 set reason='Preferencia' where mid=$1 and step='withdraw'",[mid]);
+     await assert.rejects(replace(),{code:'P6401'});
+   }finally{await db.exec('rollback');}
    await db.exec("update app_private.crm_b6_switch_v1 set enabled=false");
    await assert.rejects(replace());
    await db.exec("update app_private.crm_b6_switch_v1 set enabled=true");
@@ -66,6 +85,8 @@ test('LC · conservar promesa, conciliar por Admin, reaplicar una vez y mantener
    await db.exec("drop trigger fail_test on app_private.crm_b6_reservation_v1");
    const key=randomUUID(),next=await replace(key);
    assert.equal(next.totalUsd,23);
+   await agenda();
+   assert.deepEqual(await follow(),{closed:true,pending:0,retired:1});
    assert.deepEqual(await replace(key),{...next,replayed:true});
    await assert.rejects(replace());
    const old=await state();

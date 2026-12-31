@@ -1166,6 +1166,10 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
       };
     });
 
+    const submittedExtra = sanitizePlainObject(payload.extra_fields);
+    if ('b6_request' in submittedExtra || 'b6_delegated_advisor' in submittedExtra || 'b6_finalize' in submittedExtra) {
+      throw new Error('Revisa el beneficio antes de guardar el pedido.');
+    }
     const orderArgs = {
       p_request_id: requestId,
       p_client_id: Math.trunc(Number(payload.client_id)),
@@ -1176,7 +1180,7 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
       p_receiver_name: payload.receiver_name,
       p_receiver_phone: payload.receiver_phone,
       p_notes: payload.notes,
-      p_extra_fields: withB6Decision(sanitizePlainObject(payload.extra_fields),input.b6Decision),
+      p_extra_fields: input.b6Decision ? withB6Decision(submittedExtra,input.b6Decision) : submittedExtra,
       p_items: itemsPayload,
       p_draft_id: draftId,
     };
@@ -1380,7 +1384,11 @@ export async function replaceAdvisorOrderItemsAction(input: {
   const itemChangeDetails = buildAdvisorItemChangeDetails(previousComparableItems, nextComparableItems);
   const extraFields = sanitizePlainObject(order.extra_fields);
   const existingReview = sanitizePlainObject(extraFields.review);
-  const nextExtraFields = withB6Decision(sanitizePlainObject(payload.extra_fields),input.b6Decision);
+  const submittedExtra = sanitizePlainObject(payload.extra_fields);
+  if ('b6_request' in submittedExtra || 'b6_delegated_advisor' in submittedExtra || 'b6_finalize' in submittedExtra) {
+    throw new Error('Revisa el beneficio antes de guardar el pedido.');
+  }
+  const nextExtraFields = input.b6Decision ? withB6Decision(submittedExtra,input.b6Decision) : submittedExtra;
   // An invoice edit cannot remove or replace the event's agreed commission.
   if (extraFields.event_budget) nextExtraFields.event_budget = extraFields.event_budget;
   const incomingReview = sanitizePlainObject(nextExtraFields.review);

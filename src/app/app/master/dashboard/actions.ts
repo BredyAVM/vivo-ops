@@ -8426,7 +8426,7 @@ export async function updateOrderAction(input: {
     receiver_name: input.receiverName.trim() || null,
     receiver_phone: input.receiverPhone.trim() ? normalizePhone(input.receiverPhone) : null,
     notes: input.note.trim() || null,
-    extra_fields: withB6Decision(extraFields,input.b6Decision),
+    extra_fields: input.b6Decision ? withB6Decision(extraFields,input.b6Decision) : extraFields,
     last_modified_at: nowIso,
     last_modified_by: user.id,
   };

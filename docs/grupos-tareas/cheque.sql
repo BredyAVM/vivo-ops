@@ -227,8 +227,27 @@ begin
  select max(h.at_time) into reviewed from app_private.crm_b4_history_v1 h
    where h.mid=p_member and h.actor=target.advisor_id_snapshot and h.step='launched';
  if not target.finished or not target.sent or reviewed is null or reviewed<target.locked_at
-   or reviewed>statement_timestamp() or target.closed
+   or reviewed>statement_timestamp()
  then return result||'{"reason":"promise_unverified"}';end if;
+ -- Withdrawing a follow-up on cancellation must not revoke the same
+ -- reconciled promise. Never reopen the work or bypass any other closure.
+ if target.closed then
+   if to_regclass('app_private.crm_b6_reservation_v1') is null then
+     return result||'{"reason":"promise_unverified"}';
+   end if;
+   if not exists(
+     select from app_private.crm_b6_reservation_v1 old
+     join app_private.crm_b4_work_v1 w on w.mid=old.member_id
+     join app_private.crm_b4_history_v1 h on h.mid=w.mid and h.rev=w.rev
+       and h.step='withdraw' and h.reason='Revisar beneficio'
+     where old.member_id=p_member and old.brand='vivo' and old.client_id=target.client_id
+       and old.advisor_id=target.advisor_id_snapshot and old.recovery_ref is not null
+       and old.order_id<>p_order and old.recovery_at<=target.created_at
+       and (old.state='cancelled' or (old.state='superseded' and exists(
+         select from app_private.crm_b6_reservation_v1 live where live.prior_order_id=old.order_id
+           and live.member_id=p_member and live.state='reserved' and live.order_id=p_order)))
+   ) then return result||'{"reason":"promise_unverified"}';end if;
+ end if;
  -- Indicative only. No point of sale has yet persisted this fixed discount.
  return result||jsonb_build_object('state','quote','quotedCents',400,'projectedTotalCents',facts.total_cents-400);
 end $cheque$;
