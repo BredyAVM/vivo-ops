@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
 import { decodeMenuEditor } from '@/lib/brands/menu-model';
+import { searchMuerdemeOrderMenu,loadMuerdemeOrderMenu } from '@/lib/brands/order-menu-actions';
+import { bindDraftTerms } from '@/lib/crm/play-group-terms';
 import { reviewGroupDraft, type ReviewSummary } from '@/lib/crm/play-group-review';
 import { catalogMatches, prepareDistribution, type Brand, type GroupDraft, type GroupPlan, type GroupHeader, type Revision } from '@/lib/crm/play-group-plan';
 import { requireAdminContext, requireMasterOrAdminContext } from '@/lib/auth';
@@ -468,8 +470,14 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
     const {id, version} = cmd.revision;
     const cut = await rpc<GroupDraft>({op:'get', id});
     if (cut.version !== version) throw Error('Otra sesión modificó el borrador. Vuelve a abrirlo antes de guardar.');
-    const {excluded,plan} = cmd.op === 'save' ? cmd : cut;
-    const {original, assignments, products} = prepareDistribution(cut, excluded, plan);
+    const {excluded,plan:inputPlan} = cmd.op === 'save' ? cmd : cut;
+    const {original, assignments, products} = prepareDistribution(cut, excluded, inputPlan);
+    const special = inputPlan?.groups.some(g=>g.menuOffer || g.cheque);
+    if (special && (process.env.VIVO_B6_REVIEW !== '1' || cmd.op === 'activate' || cmd.op === 'schedule'))
+      throw Error('Los términos están en revisión. El canje de esta oferta aún no está habilitado.');
+    const plan = inputPlan && special ? await bindDraftTerms(inputPlan,{
+      search:page=>searchMuerdemeOrderMenu('', 'burger', page),graph:loadMuerdemeOrderMenu
+    },cmd.op !== 'save') : inputPlan;
     if (cut.definition.recurrenceMode === 'daily' && plan?.groups.some(g => g.coupon || g.benefits.length > 1))
       throw Error('La recurrencia diaria admite un solo beneficio por grupo y excluye los cupones de uso único.');
     const names = new Map<number,string>();
@@ -499,7 +507,7 @@ export async function groupDraftAction(cmd: GroupCommand): Promise<
       if (error?.code === 'P6002') throw Error('Revisa la marca y la vigencia del borrador.');
       if (error || !data) throw Error('No se pudo verificar esta versión. Actualiza los borradores.');
       return {ok:true,review:reviewGroupDraft(cut,data,names).summary,
-        release:process.env.VIVO_B6_ACTIVATE === '1' ? {start:cut.definition.startsOn,end:cut.definition.endsOn} : undefined};
+        release:process.env.VIVO_B6_ACTIVATE === '1' && !special ? {start:cut.definition.startsOn,end:cut.definition.endsOn} : undefined};
     }
     if (cmd.op === 'schedule' || cmd.op === 'activate') {
       const day = dateKey(cmd.day, 'El primer día', true);

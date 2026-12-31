@@ -15,7 +15,7 @@ type Bottle = {
   entry: OrderMenuEntry; sku: string; sourceCurrency: 'USD' | 'VES'; sourceAmount: number; fxRate: number;
 };
 type OfferReview = {
-  binding: MenuOfferBinding; group: Pick<Group,'id'|'kind'|'benefits'|'coupon'>;
+  binding: MenuOfferBinding; group: Pick<Group,'id'|'kind'|'benefits'|'coupon'|'menuOffer'|'cheque'>;
   graph: OrderMenuGraph; quote: MenuOrderQuote; bottle?: Bottle;
 };
 type ReadQuote = (selection: MenuOrderSelection, revisions: Record<string,number>) => Promise<MenuOrderQuote>;
@@ -45,7 +45,7 @@ function bottleCents(item?: Bottle) {
 export async function reviewMuerdemeGroupQuote(input: OfferReview, readQuote: ReadQuote) {
   const { binding, group, graph, quote, bottle } = input;
   check(binding.brand === 'muerdeme' && ['A','B'].includes(binding.arm) && binding.groupKey === group.id
-    && !!group.id && group.kind === 'benefit' && !group.coupon, 'Este grupo no tiene una oferta de menú vinculada.');
+    && !!group.id && group.kind === 'benefit' && !group.coupon && !group.cheque, 'Este grupo no tiene una oferta de menú vinculada.');
   const root = graph.entries.find(e => e.entryId === binding.entryId);
   check(root && root.revision === binding.revision && root.productId === quote.productId
     && root.entryId === quote.selection.entryId && root.document.kind === 'burger' && !root.document.archived
@@ -63,15 +63,24 @@ export async function reviewMuerdemeGroupQuote(input: OfferReview, readQuote: Re
     && !v.burger?.includedFries);
   check(bases.length === 1, 'No se identificó una única presentación base del mismo sabor.');
   const products = group.benefits.map(b => b.productId);
+  const offer = group.menuOffer;
+  if (offer) {
+    check(offer.arm === binding.arm && !products.length && offer.burgers.length === 4
+      && ['2027-01-07','2027-01-14','2027-01-21','2027-01-28'].includes(offer.weekStartsOn)
+      && new Set(offer.burgers.map(b => b.entryId)).size === 4
+      && new Set(offer.burgers.map(b => b.productId)).size === 4
+      && offer.burgers.some(b => b.entryId === root.entryId && b.productId === root.productId && b.revision === root.revision),
+    'La referencia de menú no corresponde a la oferta guardada.');
+  }
   check(group.benefits.every(b => b.quantity === 1 && !b.upgradeProductIds.length)
     && new Set(products).size === products.length, 'Revisa las cantidades de la oferta.');
   let drink = 0;
   if (isA) {
-    check(!bottle && products.includes(quote.productId), 'El producto no corresponde a la mejora de sencilla a doble.');
+    check(!bottle && (offer || products.includes(quote.productId)), 'El producto no corresponde a la mejora de sencilla a doble.');
   } else {
     const fries = graph.entries.find(e => e.entryId === target.includedFries?.entryId);
-    check(fries?.document.kind === 'fries' && fries.productId && products.length === 2
-      && products.includes(fries.productId) && products.includes(222), 'El grupo B exige papas y bombita.');
+    check(fries?.document.kind === 'fries' && fries.productId && (offer || (products.length === 2
+      && products.includes(fries.productId) && products.includes(222))), 'El grupo B exige papas y bombita.');
     drink = bottleCents(bottle);
   }
   const configured = quoteMenuOrder(graph,selection);

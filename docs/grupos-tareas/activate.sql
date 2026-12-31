@@ -100,7 +100,7 @@ create function app_private.crm_b6_activate_v1(
 returns jsonb language plpgsql security definer set search_path='' set timezone='America/Caracas' as $launch$
 declare
  h app_private.crm_group_history_v1%rowtype; src jsonb; arm jsonb; until_at timestamptz;
- job record; j record; n int; created int:=0; last_day date; target int; projected numeric:=0;
+ job record; j record; n int; created int:=0; schedule jsonb; target int; projected numeric:=0;
  stamp timestamptz:=statement_timestamp(); rate numeric; summary jsonb; retry boolean;
 begin
  perform from public.profiles p join public.user_roles r on r.user_id=p.id
@@ -148,18 +148,46 @@ begin
  if p_max is null or p_max not between 1 and 500 or p_day is null or p_day<current_date
     or p_day<(src->>'starts_at')::timestamptz::date or until_at is null
    then raise exception 'Revisa la fecha y el máximo diario' using errcode='P6005';end if;
- -- Same population as queue_v1. Preview takes locks but writes no rows and
- -- consumes no serial IDs. The actual operation revalidates the entire cut.
- with counts as (
-   select count(*) as amount from app_private.crm_group_cuts_v1 c
-   cross join lateral jsonb_array_elements(c.audience) x
+ -- A daily limit applies to the combined workload of the advisor. Respect
+ -- existing B6 commitments with a smaller ceiling. Manual tasks and B4 count
+ -- on both brands. A withdrawn task consumes no capacity. Count early work
+ -- once, on the day it was performed. No restriction on when the advisor acts.
+ -- All B6 batches serialize on the switch above. Recompute after acquiring it.
+ with people as materialized (
+   select (x->>'advisorId')::uuid owner_id,(a->>'clientId')::bigint cid,
+      row_number() over(partition by x->>'advisorId' order by (a->>'clientId')::bigint) pos
+   from app_private.crm_group_cuts_v1 c cross join lateral jsonb_array_elements(c.audience) x
    join jsonb_array_elements(h.assignments) a on a->>'clientId'=x->>'clientId'
    join jsonb_array_elements(h.plan->'groups') g on g->>'id'=a->>'groupId'
-   where c.cut_id=h.cut_id and g->>'kind' in ('benefit','contact') group by x->>'advisorId'
+   where c.cut_id=h.cut_id and g->>'kind' in ('benefit','contact')
+ ), owners as (select distinct owner_id from people),
+ load as (
+   select t.advisor,coalesce(t.completed_day,t.planned) d,count(*) used,min(prev.per_day) ceiling
+   from app_private.daily_tasks_v1 t join owners o on o.owner_id=t.advisor
+   left join app_private.crm_b4_link_v1 l on l.task=t.id
+   left join public.crm_play_members m on m.id=l.member
+   left join app_private.crm_b6_play_v1 gp on gp.play_id=m.play_id
+   left join app_private.crm_b6_batch_v1 prev on prev.draft=gp.draft
+   where t.status in ('open','done') and (t.planned>=p_day or t.completed_day>=p_day)
+     and coalesce(t.completed_day,t.planned)>=p_day
+   group by 1,2
+ ), free as (
+   select o.owner_id,p_day+i d,greatest(0,least(p_max,l.ceiling)-coalesce(l.used,0)) available
+   from owners o cross join generate_series(0,least(365,until_at::date-p_day,current_date+365-p_day)) i
+   left join load l on l.advisor=o.owner_id and l.d=p_day+i
+   where (p_day+i)::timestamptz<until_at
+ ), slots as (
+   select *,sum(available) over(partition by owner_id order by d) through_day from free
  )
- select coalesce(sum(amount),0),p_day+((max(amount)-1)/p_max)::int into n,last_day from counts;
- if last_day>current_date+365 or last_day::timestamptz>=until_at or p_day::timestamptz>=until_at
-   then raise exception 'Las tareas exceden la vigencia operativa' using errcode='P6005';end if;
+ select count(*),coalesce(jsonb_object_agg(p.cid,s.d) filter(where s.d is not null),'{}'::jsonb)
+ into n,schedule from people p left join slots s on s.owner_id=p.owner_id
+   and p.pos>s.through_day-s.available and p.pos<=s.through_day;
+ if (select count(*) from jsonb_object_keys(schedule))<>n or p_day::timestamptz>=until_at
+   then raise exception 'La agenda acumulada excede la vigencia operativa' using errcode='P6005';end if;
+ -- A reviewed quote is not a redeemable instrument. Never partially publish
+ -- a mixed batch or silently substitute a classic product for a special offer.
+ if exists(select from jsonb_array_elements(h.plan->'groups') g where g ? 'cheque' or g ? 'menuOffer')
+   then raise exception 'Oferta pendiente de integración con el pedido' using errcode='P6107';end if;
  if jsonb_array_length(h.assignments)=0 or coalesce(src#>>'{definition,recurrenceMode}','once')<>'once'
     or nullif(src#>'{rules_snapshot,coupon_draft}','null'::jsonb) is not null
     or nullif(btrim(src#>>'{definition,name}'),'') is null
@@ -234,7 +262,8 @@ begin
  -- A single private budget, never multiplied by the number of operational arms.
  if projected is null or projected>(src#>>'{definition,plannedBudgetUsd}')::numeric
    then raise exception 'Revisar el presupuesto común' using errcode='P6007';end if;
- for job in select m.id,q.* from app_private.crm_b6_queue_v1(p_id) q
+ for job in select m.id,q.advisor,q.brand,q.step,(schedule->>q.client::text)::date work_day
+   from app_private.crm_b6_queue_v1(p_id) q
    join app_private.crm_b6_play_v1 x on x.draft=p_id and x.group_key=q.group_key
    join public.crm_play_members m on m.play_id=x.play_id and m.client_id=q.client and m.advisor_id_snapshot=q.advisor
    order by m.id

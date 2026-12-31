@@ -28,7 +28,9 @@ export function reviewGroupDraft(draft: GroupDraft, check: ReviewTotals, names: 
   const initial = new Map(original.map(a => [a.clientId,a.groupId]));
   const byGroup = new Map(plan.groups.map(g => [g.id,g]));
   const counts = new Map<string,number>();
-  const labels = new Map(plan.groups.map(g => [g.id, g.coupon
+  const labels = new Map(plan.groups.map(g => [g.id, g.cheque ? 'Cheque de USD 4 desde USD 15 en producto VIVO'
+    : g.menuOffer ? (g.menuOffer.arm==='A' ? 'Doble al precio de sencilla del mismo sabor' : 'Papas y Coca-Cola bombita de 355 ml')
+    : g.coupon
     ? 'Cupón de hasta $' + g.coupon.capUsd.toFixed(2)
     : g.benefits.map(b => {
         const name = names.get(b.productId);

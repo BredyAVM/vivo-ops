@@ -57,7 +57,7 @@ function Release({id,data,start,end}:{id:string;data:ReviewSummary;start:string;
       <input type="checkbox" checked={follow} onChange={e => {edit();toggle(e.target.checked);}} />
       Permitir seguimiento según la respuesta a la propuesta
     </label>}
-    <p className="w-full text-xs text-zinc-300">El control conserva la atención habitual y queda fuera de las tareas. Los mensajes los envía el asesor.</p>
+    <p className="w-full text-xs text-zinc-300">Se descuenta la carga ya asignada en ambas marcas. El asesor puede adelantar tareas. El control conserva la atención habitual y queda fuera de la agenda.</p>
     {state === 'preview' && <p role="status" className="w-full text-amber-200">{label} · {data.actions} tareas desde el {dayLabel}. Al confirmar se fija el reparto.</p>}
     {error && <p role="alert" className="w-full text-red-300">{error}</p>}
     <button className={primary} type="button" disabled={!valid || busy} onClick={() => void schedule()}>
@@ -230,7 +230,7 @@ export default function GroupDesigner({products, renderDefinition, reviewGroups}
         </div>
       </>}
     </section>}
-    {draft && step === 'groups' && <PlayGroupPanel key={draft.id} audience={audience} initialPlan={draft.plan} brand={brand}
+    {draft && step === 'groups' && <PlayGroupPanel key={draft.id} audience={audience} initialPlan={draft.plan} brand={brand} reviewKind={reviewGroups?draft.definition.kind:undefined}
       products={products.filter(p => catalogMatches(brand,p.commercialBrand,p.inventoryGroup))} busy={busy} seed={draft.seed} onSave={save} />}
     </div>
   </main>;

@@ -4,10 +4,13 @@ import { distribute, applySwaps } from './play-group-distribution.ts';
 import { COUPON_FAMILIES } from './coupon.ts';
 
 export type Brand = 'vivo' | 'muerdeme';
+export type MenuOffer = { arm:'A'|'B'; weekStartsOn:string; burgers:{entryId:string; productId:number; revision:number}[] };
 export type GroupMember = Candidate & { clientName: string; advisorName: string };
 export type Group = {
   id: string; name: string; kind: 'control'|'contact'|'benefit'; value: number;
   message: string; benefits: PlayBenefitInput[]; coupon?: SavePlayDraftInput['coupon']; offerNote?: string;
+  menuOffer?:MenuOffer;
+  cheque?:{version:1; kind:'new_client'|'reconnect';valueCents:400;minimumCents:1500};
 };
 export type GroupPlan = { mode: Mode; groups: Group[]; swaps: Swap[] };
 export type GroupDraft = {
@@ -40,12 +43,24 @@ export function planProducts(plan: GroupPlan, brand: Brand) {
       if (++controls > 1 || g.message.trim()) throw Error('Solo puede haber un control y debe quedar sin mensaje.');
     } else if (!g.message.trim() || g.message.length > 6000) throw Error('Completa el mensaje de cada grupo de contacto o beneficio.');
     if (g.kind !== 'benefit') {
-      if (g.benefits.length || g.coupon || g.offerNote) throw Error('Quita los beneficios del control o saludo.');
+      if (g.benefits.length || g.coupon || g.offerNote || g.menuOffer || g.cheque) throw Error('Quita los beneficios del control o saludo.');
       if (/\{beneficio\}|\[beneficio\]/i.test(g.message)) throw Error('Quita la variable de beneficio del saludo.');
       continue;
     }
     if (g.offerNote != null && (typeof g.offerNote !== 'string' || g.offerNote.length > 500))
       throw Error('Las condiciones del grupo admiten hasta 500 caracteres.');
+    if (g.menuOffer || g.cheque) {
+      if (g.coupon || g.benefits.length || (g.menuOffer && g.cheque)) throw Error('Revisa la combinación de beneficios.');
+      if (g.menuOffer) {
+        const {arm,weekStartsOn} = g.menuOffer;
+        const day = new Date(weekStartsOn+'T12:00:00Z');
+        if (brand !== 'muerdeme' || !['A','B'].includes(arm) || day.getUTCDay() !== 4 ||
+          day.toISOString().slice(0,10) !== weekStartsOn ||
+          !/^2027-01-(07|14|21|28)$/.test(weekStartsOn)) throw Error('Indica el jueves del piloto de enero de Muérdeme.');
+      } else if (brand !== 'vivo' || g.cheque?.version !== 1 || !['new_client','reconnect'].includes(g.cheque.kind)
+        || g.cheque.minimumCents !== 1500 || g.cheque.valueCents !== 400) throw Error('Revisa el cheque y su compra objetivo.');
+      continue;
+    }
     const c = g.coupon;
     if (c) {
       if (brand !== 'vivo' || g.benefits.length || !Number.isFinite(c.capUsd) || c.capUsd <= 0 || c.capUsd > 1000
@@ -78,6 +93,17 @@ export function prepareDistribution(draft: GroupDraft, excluded: number[], plan:
     throw Error('Las exclusiones no corresponden a esta lista.');
   if (!plan) return { original: [], assignments: [], products: [] };
   const products = planProducts(plan, draft.definition.brand);
+  for (const g of plan.groups) {
+    if (g.cheque && g.cheque.kind !== draft.definition.kind) throw Error('El cheque debe corresponder a NC o LC según la definición guardada.');
+    if (g.menuOffer) {
+      const thursday = g.menuOffer.weekStartsOn;
+      const sunday = new Date(Date.parse(thursday+'T12:00:00Z') + 3*86400000).toISOString().slice(0,10);
+      if (thursday < draft.definition.startsOn || sunday > draft.definition.endsOn ||
+          plan.groups.some(x=>x.menuOffer && x.menuOffer.weekStartsOn !== thursday))
+        throw Error('La tanda completa de jueves a domingo debe quedar dentro de la vigencia y coincidir en ambos grupos.');
+    }
+    if ((g.menuOffer || g.cheque) && draft.definition.recurrenceMode === 'daily') throw Error('La oferta de primera compra o recuperación requiere un único uso.');
+  }
   if (!included.length) throw Error('No hay clientes para repartir.');
   const original = distribute(included, plan.mode, plan.groups, draft.seed);
   return { original, assignments: applySwaps(original, plan.swaps), products };

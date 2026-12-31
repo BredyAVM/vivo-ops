@@ -15,6 +15,7 @@ type Props = {
   products: PlayBenefit[];
   busy: boolean;
   brand?: 'vivo' | 'muerdeme';
+  reviewKind?: string;
   messageTemplate?: string;
   onSave: (plan: GroupPlan) => Promise<void>;
 };
@@ -36,7 +37,7 @@ function readValue(input: string, mode: Mode) {
 const money = (value: number) => Number.isFinite(value) ? '$' + value.toFixed(2) : '—';
 const inputNumber = (value: number) => Number.isFinite(value) ? value : '';
 
-function OfferFields({ group, products, brand, update }: Pick<Props, 'products' | 'brand'> & {
+function OfferFields({ group, products, brand, update, reviewKind }: Pick<Props, 'products' | 'brand' | 'reviewKind'> & {
   group: Group;
   update: (changes: Partial<Group>) => void;
 }) {
@@ -45,18 +46,33 @@ function OfferFields({ group, products, brand, update }: Pick<Props, 'products' 
     update({ benefits: benefits.map((b, i) => i === index ? { ...b, ...patch } : b) });
   const advisor = coupon?.advisorContributionUsd;
   return <div className="min-w-0 space-y-3 rounded-xl border border-[#554912] bg-[#171506] p-3 text-[#FFF18B]">
-    {brand === 'vivo' && <label className="block">Tipo de beneficio
-      <select className={field} value={coupon ? 'coupon' : 'products'} onChange={e => update({
+    {(brand === 'vivo' || reviewKind || group.menuOffer) && <label className="block">Tipo de beneficio
+      <select className={field} value={group.menuOffer?.arm ?? (group.cheque ? 'cheque' : coupon ? 'coupon' : 'products')} onChange={e => update({
         benefits: [],
+        menuOffer: e.target.value==='A'||e.target.value==='B' ? {arm:e.target.value,weekStartsOn:'',burgers:[]} : undefined,
+        cheque: e.target.value==='cheque' && (reviewKind==='new_client'||reviewKind==='reconnect')
+          ? {version:1,kind:reviewKind,valueCents:400,minimumCents:1500} : undefined,
         coupon: e.target.value === 'coupon' ? {
           capUsd: NaN, advisorContributionUsd: null, families: [...COUPON_FAMILIES], autoIncludeNewProducts: false, costsReviewed: false,
         } : null,
       })}>
         <option value="products">Productos</option>
-        <option value="coupon">Cupón VIVO</option>
+        {brand==='vivo' && <option value="coupon">Cupón VIVO</option>}
+        {brand==='vivo' && (group.cheque||reviewKind==='new_client'||reviewKind==='reconnect') &&
+          <option value="cheque">Cheque de USD 4 desde USD 15 · en revisión</option>}
+        {brand==='muerdeme' && <>
+          <option value="A">Doble al precio de sencilla · en revisión</option>
+          <option value="B">Papas y Coca-Cola bombita de 355 ml · en revisión</option>
+        </>}
       </select>
     </label>}
-    {coupon ? <>
+    {group.menuOffer ? <>
+      <label className="block">Jueves de la semana de canje
+        <input type="date" className={field} value={group.menuOffer.weekStartsOn}
+          onChange={e=>update({menuOffer:{...group.menuOffer!,weekStartsOn:e.target.value}})}/>
+      </label>
+      <p>Primera compra de jueves a domingo, de 17 a 21 h. Al guardar se verifican las cuatro hamburguesas en el menú. Solo borrador, sin canje.</p>
+    </> : group.cheque ? <p>{group.cheque.kind==='new_client'?'Segunda compra en 14 días':'Primera compra de recuperación'} · USD 4 desde USD 15 en producto VIVO. Solo borrador, sin canje.</p> : coupon ? <>
       <div className="grid gap-2 sm:grid-cols-2">
         <label>Límite compartido USD
           <input className={field} type="number" min="0.01" max="1000" step="0.01" inputMode="decimal" value={inputNumber(coupon.capUsd)}
@@ -243,7 +259,7 @@ function errorMessage(error: unknown) {
 }
 
 export default function PlayGroupPanel({
-  audience, initialPlan, seed, products, busy, brand, messageTemplate, onSave,
+  audience, initialPlan, seed, products, busy, brand, messageTemplate, onSave, reviewKind,
 }: Props) {
   const total = audience.length;
   const [mode, setMode] = useState<Mode>(initialPlan?.mode ?? 'percent');
@@ -335,7 +351,9 @@ export default function PlayGroupPanel({
       {fixed && !review && <p className="text-amber-200">Hay intercambios registrados. Se conservan los tamaños y las modalidades para mantener el historial.</p>}
       {rows.map((g, i) => {
         const update = (patch: Partial<EditGroup>) => edit(rows.map(row => row.id === g.id ? { ...row, ...patch } : row));
-        const label = g.coupon ? 'Cupón de hasta ' + money(g.coupon.capUsd) : g.benefits.map(b =>
+        const label = g.cheque ? 'Cheque de USD 4 desde USD 15 · en revisión' :
+          g.menuOffer ? (g.menuOffer.arm==='A'?'Doble al precio de sencilla':'Papas y Coca-Cola bombita de 355 ml')+' · semana del '+g.menuOffer.weekStartsOn :
+          g.coupon ? 'Cupón de hasta ' + money(g.coupon.capUsd) : g.benefits.map(b =>
           b.quantity + ' × ' + (products.find(p => p.id === b.productId)?.name ?? 'producto por elegir')).join(' + ');
         const available = readValue(g.raw, mode) + rest;
         const equivalent = counts && percentages ? people(counts[i]) + ' · ' + format(percentages[i]) + ' %' : '';
@@ -352,7 +370,7 @@ export default function PlayGroupPanel({
             <label>Modalidad
               <select className={field} disabled={fixed} value={g.kind} onChange={e => {
                 const kind = e.target.value as Group['kind'];
-                update({ kind, message: kind === 'control' ? '' : g.message, benefits: [], coupon: null, offerNote: '' });
+                update({ kind, message: kind === 'control' ? '' : g.message, benefits: [], coupon: null, offerNote: '', cheque:undefined, menuOffer:undefined });
               }}>
                 <option value="contact">Solo contacto</option>
                 <option value="benefit">Contacto con beneficio</option>
@@ -362,7 +380,7 @@ export default function PlayGroupPanel({
             <label>{unit}<input className={field} inputMode={mode === 'count' ? 'numeric' : 'decimal'} disabled={fixed}
               value={g.raw} aria-invalid={!Number.isFinite(readValue(g.raw, mode))} onChange={e => update({ raw: e.target.value })} /></label>
           </div>
-          {g.kind === 'benefit' && <OfferFields group={plan.groups[i]} products={products} brand={brand} update={update} />}
+          {g.kind === 'benefit' && <OfferFields group={plan.groups[i]} products={products} brand={brand} reviewKind={reviewKind} update={update} />}
           {g.kind === 'benefit' && <label className="block">Condiciones internas del grupo (opcional)
             <textarea className={field + ' min-h-16 resize-y'} value={g.offerNote ?? ''} maxLength={500}
               onChange={e => update({offerNote:e.target.value})} placeholder="Ej. Doble al precio de sencilla del mismo sabor" />
