@@ -361,6 +361,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
     return <EmptyBlock title="Gestión en pausa" detail="Actualiza tu agenda. La atención habitual sigue disponible." />;
   }
   const contactOnly = treatment?.contactOnly === true;
+  const scoped = treatment?.scoped === true;
   const [membersResult, benefitOptionsResult, benefitUpgradesResult, purchases] = await Promise.all([
     readAdvisorPlayPages<MemberRow>((from, to) => ctx.supabase
       .from('crm_play_members')
@@ -442,7 +443,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   for (const order of purchases.data) if (!latestPurchase.has(Number(order.client_id))) latestPurchase.set(Number(order.client_id), order);
   const coupon = readCrmCoupon(selectedPlay.rules_snapshot);
   if (treatment && interactive && (benefitOptionsResult.error ||
-    (contactOnly ? !!coupon || benefitOptions.length > 0 :
+    (contactOnly || scoped ? !!coupon || benefitOptions.length > 0 :
       !coupon && (!benefitOptions.length || benefitOptions.some(b => b.name === 'Beneficio' || b.quantity <= 0))))) {
     return <EmptyBlock title="No pudimos verificar las condiciones" detail="Actualiza la lista antes de contactar." />;
   }
@@ -462,6 +463,9 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       for (const [id, state] of states) work.set(id, state);
     }
   }
+  const labels = new Set(Array.from(work.values()).map(w=>w.offerLabel).filter(Boolean));
+  if (scoped && labels.size > 1) return <EmptyBlock title="Condiciones incompatibles" detail="Actualiza antes de contactar." />;
+  const offerLabel = scoped ? [...labels][0] : undefined;
   const outreach: OutreachRow[] = interactive ? allMembers
     .filter(m => isEvaluablePlayMember(m) || latestRequest(m)?.status === 'approved')
     .map(m => {
@@ -474,7 +478,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
       const ordinaryId = ordinary && since && Date.parse(ordinary.created_at) >= Date.parse(since) ? ordinary.id : null;
       const state = work.get(Number(m.id));
       const restricted = (checkPreferences && !allowed?.has(Number(m.id))) || !matchesTreatment(treatment, state)
-        || (!!treatment && !contactOnly && !coupon && !options.length);
+        || (!!treatment && !contactOnly && !coupon && !options.length && !scoped);
       return {
         work: restricted && state?.groupMessage ? undefined : state,
         id: Number(m.id), clientId: Number(m.client_id), name: client?.full_name?.trim() || 'Cliente sin nombre',
@@ -485,7 +489,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
         next_follow_up_at: m.next_follow_up_at, purchases: numberValue(m.purchase_count),
         days: m.days_since_last_purchase == null ? null : numberValue(m.days_since_last_purchase), request: latestRequest(m)?.status ?? null, due: isDue(m, now),
         orderId: linked ? Number(linked.order_id) : ordinaryId,
-        benefit: contactOnly ? '' : coupon?.label || options.map(o => o.quantity + ' × ' + o.name).join(selectedPlay.benefit_selection_mode === 'multiple' ? ' y ' : ' o ') || 'tu beneficio',
+        benefit: contactOnly ? '' : scoped ? state?.offerLabel ?? '' : coupon?.label || options.map(o => o.quantity + ' × ' + o.name).join(selectedPlay.benefit_selection_mode === 'multiple' ? ' y ' : ' o ') || 'tu beneficio',
       };
     }) : [];
   const pendingCount = members.filter((member) => member.benefit_status !== 'redeemed' && !member.contacted_at).length;
@@ -496,7 +500,8 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const visibleMembers = (view === 'no_apply' ? noApplyMembers : members)
     .filter((member) => view === 'no_apply' || memberMatchesView(member, view, now))
     .sort((left, right) => sortMembers(left, right, now));
-  const currentHref = fromAgenda(advisorPlaysHref(selectedPlay.id, period.selectedMonth, view));
+  const focused = origin && outreach.some(row => row.id === Number(query.focusMember)) ? Number(query.focusMember) : null;
+  const currentHref = fromAgenda(advisorPlaysHref(selectedPlay.id, period.selectedMonth, view) + (focused ? '&focusMember=' + focused : ''));
   const filters: Array<{ value: ViewFilter; label: string; count: number }> = [
     { value: 'all', label: 'Todos', count: members.length },
     { value: 'pending', label: 'Sin tocar', count: pendingCount },
@@ -546,7 +551,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
             </p>
           </div>
           <div className="max-w-[52%] truncate rounded-full border border-[#564511] bg-[#2A2209] px-2.5 py-1 text-right text-[10px] font-medium text-[#F7DA66]">
-            {contactOnly ? 'Solo contacto' : coupon ? coupon.label : benefitOptions.length === 1
+            {contactOnly ? 'Solo contacto' : scoped ? 'Beneficio en el pedido' : coupon ? coupon.label : benefitOptions.length === 1
               ? `${benefitOptions[0]?.quantity.toLocaleString('es-VE')} × ${benefitOptions[0]?.name}`
               : selectedPlay.benefit_selection_mode === 'multiple'
                 ? `${benefitOptions.length} opciones · uno o varios`
@@ -556,7 +561,8 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
         <p className="mt-2 line-clamp-2 text-[10px] leading-4 text-[#AAB2C5]">
           {contactOnly ? 'Envía el saludo y confirma solo cuando lo hayas enviado.' : selectedPlay.description?.trim() || 'Reconocimiento preparado para este grupo de clientes.'}
         </p>
-        {!contactOnly && <div className="mt-2">
+        {scoped && <p className="mt-2 text-xs">{offerLabel || 'Sin propuesta verificada. Consulta la gestión antes de contactar.'}</p>}
+        {!contactOnly && !scoped && <div className="mt-2">
           <PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} />
         </div>}
 

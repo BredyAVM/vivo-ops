@@ -5,6 +5,7 @@ import { useState } from 'react';
 export type Work = {
   brand?: 'vivo' | 'muerdeme';
   groupMessage?: string;
+  offerLabel?: string;
   version: number;
   contactOnly: boolean;
   initialDone: boolean;

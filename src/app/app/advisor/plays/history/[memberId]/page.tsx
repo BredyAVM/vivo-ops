@@ -104,7 +104,9 @@ export default async function AdvisorPlayHistoryMemberPage({ params, searchParam
       </dl>
       {member.eligibility_reasons?.length ? <p className="mt-3 text-xs text-[#8B93A7]">{member.eligibility_reasons.join(' · ')}</p> : null}
     </SectionCard>
-    {!contactOnly && <PlayConditionsCard play={play} benefits={benefitOptions} defaultOpen={false} />}
+    {!contactOnly && (treatment && treatment.scoped
+      ? <p className="text-xs">Beneficio sujeto a las condiciones del pedido original.</p>
+      : <PlayConditionsCard play={play} benefits={benefitOptions} defaultOpen={false} />)}
     {!contactOnly && benefits.error ? <p role="alert" className="text-xs text-amber-200">No se pudieron cargar las condiciones completas. Intenta de nuevo.</p> : null}
     {!contactOnly && <details className="rounded-xl border border-[#232632] p-3 text-xs text-[#AAB2C5]">
       <summary className="cursor-pointer">Descripción y mensaje de la jugada</summary>

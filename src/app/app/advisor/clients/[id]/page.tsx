@@ -385,6 +385,8 @@ export default async function AdvisorClientProfilePage({
   const treatment = playTreatment(selectedPlay?.rules_snapshot);
   const grouped = treatment !== null;
   const contactOnly = treatment === false || !!treatment?.contactOnly;
+  const scoped = !!treatment && treatment.scoped;
+  let offerLabel: string | undefined;
   const brand = treatment && treatment.brand || 'vivo';
   let linked = grouped;
   let unavailableWork = grouped;
@@ -394,6 +396,7 @@ export default async function AdvisorClientProfilePage({
       const { data, error } = await ctx.supabase.rpc('crm_b4_status_v1', { p_members:[id] });
       const states = error ? null : decodeWork(data, [id]);
       unavailableWork = !states || !matchesTreatment(treatment, states.get(id));
+      if (scoped && !unavailableWork) offerLabel = states?.get(id)?.offerLabel;
       linked = unavailableWork || !!states?.has(id);
     } catch { unavailableWork = linked = true; }
   }
@@ -622,7 +625,8 @@ export default async function AdvisorClientProfilePage({
               ? <StatusBadge label="Obsequio entregado" tone="success" />
               : <StatusBadge label={memberStageLabel(selectedMember)} tone={workflowTone(selectedMember.workflow_status)} />}
           >
-            {!contactOnly && <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>}
+            {scoped && offerLabel && mayPropose && <p className="mb-3 text-sm">{offerLabel}. Se verifica al cargar el pedido.</p>}
+            {!contactOnly && !scoped && <div className="mb-3"><PlayConditionsCard play={selectedPlay} benefits={benefitOptions} defaultOpen={false} /></div>}
             {showPreferences && <div className="mb-3">{noApplyPanel}</div>}
             {selectedMemberReservation ? <p className="mb-2 text-xs text-amber-200">Beneficio reservado. Falta la entrega.</p>
               : unavailableWork && isPlayActive ? <p role="alert">Actualiza la ficha para verificar la gestión. Puedes seguir atendiendo.</p>
@@ -659,7 +663,7 @@ export default async function AdvisorClientProfilePage({
                 />
               </div>
             ) : null}
-            {!contactOnly && <div className="rounded-[16px] border border-[#2A3040] bg-[#0D1017] px-3.5 py-3 text-xs leading-5 text-[#AAB2C5]">
+            {!contactOnly && !scoped && <div className="rounded-[16px] border border-[#2A3040] bg-[#0D1017] px-3.5 py-3 text-xs leading-5 text-[#AAB2C5]">
               <div className="mb-2 font-medium text-[#F5F7FB]">Beneficio para este cliente</div>
               <ClientBenefitSelector
                 key={`${selectedMember.id}-${selectedBenefitIds.join('-') || 'none'}`}
@@ -671,10 +675,10 @@ export default async function AdvisorClientProfilePage({
                 minimumOrderAmountUsd={selectedPlay.minimum_order_amount_usd == null ? null : numberValue(selectedPlay.minimum_order_amount_usd)}
                 isActive={isPlayActive && (selectedMember.benefit_status === 'available' || selectedPlay.benefit_recurrence_mode === 'daily')}
               />
-              {mayPropose && selectedMember.benefit_status !== 'redeemed' && selectedMember.next_follow_up_at ? (
-                <div className="mt-1 text-[#F7DA66]">Próximo seguimiento: {dateTimeLabel(selectedMember.next_follow_up_at)}</div>
-              ) : null}
             </div>}
+            {!contactOnly && mayPropose && !selectedMemberReservation && selectedMember.benefit_status !== 'redeemed' && selectedMember.next_follow_up_at ? (
+              <div className="mt-1 text-xs text-[#F7DA66]">Próximo seguimiento: {dateTimeLabel(selectedMember.next_follow_up_at)}</div>
+            ) : null}
             <div className="mt-3">
               {!linked && mayPropose && !selectedMemberReservation && <ClientFollowUpPanel
                 playMemberId={numberValue(selectedMember.id)}

@@ -80,12 +80,13 @@ test('Agenda · una gestión sin enlace queda en pausa, nunca se completa como t
   assert.doesNotMatch(linked,/Marcar realizada|Gestión en pausa/);
   assert.match(render({playStep:undefined}),/Marcar realizada/);
 });
-function setup({patch={},states=[work],allowed=[12],enabled=true,blockedBrand='vivo',sent=false,denyOpen=false}={}) {
+function setup({patch={},states=[work],allowed=[12],enabled=true,blockedBrand='vivo',sent=false,denyOpen=false,noProducts=false}={}) {
   const play={id:3, name:'Ejercicio', status:'active', starts_at:null,ends_at:null,rules_snapshot:{...rules,...patch},
     greeting_template:'Saludo habitual para [Nombre]',message_template:'Plantilla tradicional',benefit_selection_mode:'single'};
   const member={id:12,client_id:5,play_id:3,play,client:{id:5,full_name:'Ana Prueba'},workflow_status:'pending',
-    contacted_at:sent?'2027-01-01T12:00:00Z':null,benefit_status:'available'};
-  const tables={crm_plays:[play],crm_play_members:[member],crm_play_benefits:play.rules_snapshot.b6_contact_only
+    contacted_at:sent?'2027-01-01T12:00:00Z':null,benefit_status:'available',
+    next_follow_up_at:states[0]?.allowFollow?'2027-01-12T12:00:00Z':null};
+  const tables={crm_plays:[play],crm_play_members:[member],crm_play_benefits:noProducts || play.rules_snapshot.b6_contact_only
     ? [] : [{id:7,quantity:2,product:{name:'Tequeño'}}]};
   const profile={client:member.client,metrics:{},classification:{},pending_orders:[],recent_activity:[],generated_at:new Date().toISOString()};
   const ctx={roles:['advisor'],user:{id:owner,user_metadata:{full_name:'Luis Prueba'}},supabase:{
@@ -129,6 +130,34 @@ function setup({patch={},states=[work],allowed=[12],enabled=true,blockedBrand='v
     profile:(id='12')=>render('clients/[id]/page.tsx',{playMember:id})};
 }
 
+for (const [brand,offer,label] of [
+  ['vivo','new_client','Cheque de USD 4 desde USD 15 en producto VIVO'],
+  ['vivo','reconnect','Cheque de USD 4 desde USD 15 en producto VIVO'],
+  ['muerdeme','double','Doble al precio de sencilla del mismo sabor'],
+  ['muerdeme','fries_drink','Papas y Coca-Cola bombita de 355 ml'],
+]) test('Tareas con oferta validada sin producto tradicional · '+offer,async()=>{
+  const input={patch:{b6_brand:brand,b6_contact_only:false,b6_scoped:true},sent:true,noProducts:true,
+    blockedBrand:brand==='vivo'?'muerdeme':'vivo',states:[{...work,brand,offer,contactOnly:false,groupMessage:'Tienes {beneficio}.'}]};
+  const app=setup(input);
+  const html=await app.list();
+  assert.ok(html.includes('Tienes '+label));
+  assert.doesNotMatch(html,/0 alternativas|Plantilla tradicional|Pendiente de configurar/);
+  assert.doesNotMatch(await app.profile(),/SELECTOR|COPIA AUTOMÁTICA/);
+  assert.ok((await app.profile()).includes(label));
+  if (brand==='vivo') {
+    const scheduled=setup({...input,states:[{...input.states[0],initialDone:true,allowFollow:true,day:'2027-01-12',response:'date'}]});
+    assert.match(await scheduled.profile(),/Próximo seguimiento/);
+  }
+  await app.click('Copiar y abrir WhatsApp ↗');
+  assert.equal(app.calls.length,0);
+  await app.click('Ya la lancé');
+  assert.deepEqual(app.calls.map(c=>[c.action,c.workVersion]),[['launched',4]]);
+  for(const change of [{allowed:[]},{noProducts:false},{states:[{...input.states[0],offer:undefined}]},
+    {states:[{...input.states[0],offer:brand==='vivo'?'double':'reconnect'}]}]){
+    const denied=await setup({...input,...change}).list();
+    assert.doesNotMatch(denied,/Ya la lancé|Copiar y abrir WhatsApp|Tienes /);
+  }
+});
 test('Solo contacto MD · ficha sin oferta, apertura sin registro y confirmación versionada',async()=>{
   const app=setup();
   const html=await app.list();
