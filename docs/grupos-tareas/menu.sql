@@ -9,13 +9,15 @@ as $menu$
 declare
  at_time timestamptz:=clock_timestamp();
  bind record; cfg jsonb; arm text; first_day date; week_day date;
+ scheduled jsonb; history record; state record;
+ pending boolean:=false; tasting boolean:=false; uncertain boolean:=false;
  cert record; sel jsonb; graph jsonb; root jsonb; burger jsonb; fries jsonb; bottle record;
  base_key text; plain jsonb; revisions jsonb; base_quote jsonb; food numeric; drink numeric:=0;
 begin
  -- A future wrapper must check ownership in the same transaction, after the
  -- configured line has its menu certificate and before committing any total.
  select m.client_id,m.advisor_id_snapshot,m.benefit_status,g as treatment,
-        o.extra_fields as terms,nullif(o.extra_fields#>>'{schedule,date}','')::date as delivery_date,o.status::text as order_status,
+        o.extra_fields as terms,o.created_at,o.status::text as order_status,
         p.starts_at,p.ends_at
  into strict bind
  from public.crm_play_members m
@@ -31,7 +33,9 @@ begin
    and q.advisor=m.advisor_id_snapshot and q.brand=x.brand and q.step='launched'
  join public.orders o on o.id=p_order and o.client_id=m.client_id and o.attributed_advisor_id=m.advisor_id_snapshot
  join public.clients cl on cl.id=m.client_id and cl.primary_advisor_id=m.advisor_id_snapshot and cl.is_active
- where m.id=p_member and m.workflow_status<>'removed' and o.source::text in ('advisor','master')
+ where m.id=p_member and m.workflow_status not in ('removed','closed','not_applicable','not_interested')
+   and cl.advisor_assignment_updated_at<m.created_at and cl.advisor_assignment_updated_at<m.eligible_at
+   and o.created_at>=m.created_at and o.created_at>=m.eligible_at and o.source::text in ('advisor','master')
    and exists(select from app_private.crm_b6_switch_v1 where enabled)
    and exists(select from public.profiles f join public.user_roles r on r.user_id=f.id
      where f.id=auth.uid() and f.is_active and (r.role in ('master','admin')
@@ -49,9 +53,23 @@ begin
     or nullif(bind.treatment->'cheque','null'::jsonb) is not null
     or bind.treatment->'benefits' is distinct from '[]'::jsonb
  then raise exception 'Falta la oferta de menú verificada para el grupo.' using errcode='P6201'; end if;
+ -- orders.confirmed means sent to kitchen. Neither delivery schedule nor a
+ -- payment timestamp proves when the advisor confirmed with the client.
+ -- Require a native order recorded in-window AND a current server check.
+ -- This is a provisional quote, never inferred consent or a completed sale.
+ scheduled:=bind.terms->'schedule';
  if at_time<bind.starts_at or at_time>=bind.ends_at or week_day not between first_day and first_day+3
    or at_time::time not between time '17:00' and time '21:00'
-   or (bind.delivery_date is not null and bind.delivery_date not between first_day and first_day+3)
+   or bind.created_at is null or bind.created_at>at_time or bind.created_at<bind.starts_at
+   or bind.created_at::date not between first_day and first_day+3
+   or bind.created_at::time not between time '17:00' and time '21:00'
+   or jsonb_typeof(scheduled->'asap') is distinct from 'boolean'
+   or coalesce(scheduled->>'time_24','') !~ '^((17|18|19|20):[0-5][0-9]|21:00)$'
+   or not exists(select from generate_series(0,3) d
+     where scheduled->>'date'=to_char(first_day+d,'YYYY-MM-DD') and first_day+d>=week_day
+       and (scheduled->'asap'='false'::jsonb or first_day+d=bind.created_at::date))
+   or (scheduled->'asap'='false'::jsonb and scheduled->>'date'=to_char(bind.created_at,'YYYY-MM-DD')
+     and scheduled->>'time_24'<to_char(bind.created_at,'HH24:MI'))
  then raise exception 'Fuera del horario o de la semana asignada.' using errcode='P6202'; end if;
  -- Snapshot only. No application can be committed until a single-use link
  -- is persisted atomically by the native writer, including on retries/edits.
@@ -66,18 +84,49 @@ begin
      join app_private.crm_b6_play_v1 x on x.play_id=m.play_id
      where m.client_id=bind.client_id and x.brand='muerdeme' and r.status in ('reserved','redeemed'))
  then raise exception 'Pedido incompatible, reserva o uso anterior.' using errcode='P6203'; end if;
- -- Only the MD history of this client. A prior open burger, uncertain menu
- -- line or tasting must not silently become a new paid first purchase.
- if exists(select from public.orders prior
-   where prior.client_id=bind.client_id and prior.id<>p_order and prior.status::text is distinct from 'cancelled'
-   and (app_private.muerdeme_order_has_burger_v1(prior.id)
-     or exists(select from public.order_items i
-        join public.products p on p.id=i.product_id
-        left join app_private.muerdeme_inventory_certificates mc on mc.order_id=prior.id and mc.order_item_id=i.id
-        where i.order_id=prior.id and p.extra_fields->>'commercial_brand'='muerdeme'
-          and (mc.id is null or mc.snapshot->>'status' is distinct from 'ready'
-            or mc.quote->'selection' ? 'tastingAdvisorId'))))
- then raise exception 'Revisar compra previa, degustación o pedido de Muérdeme pendiente.' using errcode='P6204'; end if;
+ -- The tasting ledger survives rebuilds of the order lines. A tasting alone
+ -- is not a purchase, even when VIVO items on the same receipt were paid.
+ select exists(select from app_private.muerdeme_tasting_uses u
+   where u.client_id=bind.client_id and u.status in ('reserved','used')) into tasting;
+ -- Resolve only this client's other MD orders. Call the financial reader
+ -- only for delivered burgers, never for ordinary VIVO history.
+ for history in
+   select o.id,o.status::text as status,o.total_usd,
+     bool_or(mc.id is null or mc.snapshot->>'status' is distinct from 'ready'
+       or jsonb_typeof(mc.snapshot->'kitchen') is distinct from 'array'
+       or jsonb_typeof(mc.quote->'selection') is distinct from 'object') as unclear,
+     bool_or(mc.quote->'selection' ? 'tastingAdvisorId') as sample,
+     bool_or(i.line_total_usd>0 and not (mc.quote->'selection' ? 'tastingAdvisorId')
+       and mc.snapshot->'kitchen' @> '[{"kind":"burger"}]') as positive
+   from public.orders o join public.order_items i on i.order_id=o.id
+   left join public.products p on p.id=i.product_id
+   left join app_private.muerdeme_inventory_certificates mc on mc.order_id=o.id and mc.order_item_id=i.id
+   where o.client_id=bind.client_id and o.id<>p_order and o.status::text is distinct from 'cancelled'
+     and (p.id is null or mc.id is not null or p.extra_fields->>'commercial_brand'='muerdeme')
+   group by o.id,o.status,o.total_usd
+ loop
+   tasting:=tasting or history.sample is true;
+   if history.unclear then uncertain:=true; continue; end if;
+   if not app_private.muerdeme_order_has_burger_v1(history.id) then continue; end if;
+   if history.status is distinct from 'delivered' then pending:=true; continue; end if;
+   select f.* into state from public.get_order_financial_state(history.id) f where f.order_id=history.id;
+   if not found or history.positive is not true or state.order_status is distinct from 'delivered'
+      or state.total_usd is distinct from history.total_usd or coalesce(state.total_usd,0)<=0
+      or state.voided_movements_count is distinct from 0 or state.payment_status is null
+      or state.pending_usd is null or state.confirmed_paid_usd is null
+      or state.pending_reports_count is null
+      or exists(select from public.order_balance_adjustments_v1 where order_id=history.id)
+   then uncertain:=true;
+   elsif state.pending_reports_count>0 or state.payment_status in ('unpaid','partial')
+   then pending:=true;
+   elsif state.payment_status='paid' and state.confirmed_paid_usd>0 and state.pending_usd<0.01
+   then raise exception 'Ya existe una compra de hamburguesa pagada y entregada.' using errcode='P6204';
+   else uncertain:=true;
+   end if;
+ end loop;
+ if uncertain then raise exception 'Revisar el historial de Muérdeme antes de aplicar la oferta.' using errcode='P6212'; end if;
+ if pending then raise exception 'Hay una hamburguesa pendiente de pago o entrega.' using errcode='P6210'; end if;
+ if tasting then raise exception 'Degustación registrada. No se computa como compra.' using errcode='P6211'; end if;
  select c.quote,c.snapshot,i.product_id,i.line_total_usd into strict cert
  from app_private.muerdeme_inventory_certificates c join public.order_items i
    on i.order_id=c.order_id and i.id=c.order_item_id
@@ -147,7 +196,7 @@ begin
  return jsonb_build_object('brand','muerdeme','arm',arm,'entryId',sel->>'entryId','revision',root#>'{entry,revision}',
    'configuredVariant',sel->>'variantKey','baseVariant',base_key,'burgerPaidUsd',base_quote->'unitUsd',
    'menuDifferenceUsd',food,'bottleDifferenceUsd',drink,'differenceUsd',food+drink,
-   'redeemable',false,'reason','Falta registrar el uso y la diferencia en la misma transacción del pedido.');
+   'redeemable',false,'writable',false,'reason','Falta registrar el uso y la diferencia en la misma transacción del pedido.');
 exception when no_data_found or too_many_rows then
  raise exception 'No se pudo verificar el pedido, la oferta o el responsable.' using errcode='42501';
 end $menu$;

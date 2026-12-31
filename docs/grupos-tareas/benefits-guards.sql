@@ -13,6 +13,7 @@ begin
  select b.kind,b.brand into binding from app_private.crm_b6_play_v1 b where b.play_id=new.play_id;
  if not found then return new; end if;
  if binding.kind is distinct from 'benefit' or binding.brand is distinct from 'vivo'
+    or exists(select from public.crm_plays p where p.id=new.play_id and p.rules_snapshot->'b6_scoped'='true'::jsonb)
     or not exists(select from public.products p where p.id=new.product_id and p.is_active
        and coalesce(nullif(p.extra_fields->>'commercial_brand',''),'vivo')='vivo'
        and p.extra_fields->>'muerdeme_menu_entry_id' is null

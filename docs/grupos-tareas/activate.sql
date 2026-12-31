@@ -32,17 +32,18 @@ do $$begin
 end$$;
 alter table public.crm_plays
  add constraint crm_b6_gift_anchor_v1 check (
-   (gift_product_id is null) = (rules_snapshot @> '{"b6":true,"b6_contact_only":true}'::jsonb)
+   (gift_product_id is null) = (rules_snapshot @> '{"b6":true,"b6_contact_only":true}'::jsonb
+     or rules_snapshot @> '{"b6":true,"b6_scoped":true,"b6_contact_only":false}'::jsonb)
  ) not valid,
  alter column gift_product_id drop not null;
 create function app_private.crm_b6_marker_v1() returns trigger
 language plpgsql security definer set search_path='' as $marker$
 begin
  if tg_op='UPDATE' then
-   if (old.rules_snapshot->'b6',old.rules_snapshot->'b6_brand',old.rules_snapshot->'b6_contact_only')
-     is distinct from (new.rules_snapshot->'b6',new.rules_snapshot->'b6_brand',new.rules_snapshot->'b6_contact_only')
+   if (old.rules_snapshot->'b6',old.rules_snapshot->'b6_brand',old.rules_snapshot->'b6_contact_only',old.rules_snapshot->'b6_scoped')
+     is distinct from (new.rules_snapshot->'b6',new.rules_snapshot->'b6_brand',new.rules_snapshot->'b6_contact_only',new.rules_snapshot->'b6_scoped')
    then raise exception 'No se puede reasignar una modalidad' using errcode='42501';end if;
- elsif new.rules_snapshot ?| array['b6','b6_brand','b6_contact_only'] then
+ elsif new.rules_snapshot ?| array['b6','b6_brand','b6_contact_only','b6_scoped'] then
    delete from app_private.crm_b6_permit_v1 where series_key=new.series_key and tx=txid_current();
    if not found then raise exception 'Se requiere distribución autorizada' using errcode='42501';end if;
  end if;
@@ -59,10 +60,20 @@ returns bigint language plpgsql security invoker set search_path='' as $native$
 declare
  def jsonb:=src->'definition'; greeting boolean:=arm->>'kind'='contact';
  anchor jsonb:=arm#>'{benefits,0}'; series text:='b6-'||gen_random_uuid()::text;
+ scoped boolean:=arm ?| array['cheque','menuOffer'];
  rules jsonb; pid bigint;
 begin
- rules:=((src->'rules_snapshot')-'excluded_client_ids')||jsonb_build_object(
+ rules:=((src->'rules_snapshot')-'excluded_client_ids'-'b6_scoped')||jsonb_build_object(
     'b6',true,'b6_brand',def->>'brand','b6_contact_only',greeting);
+ if scoped then
+   if greeting or arm->'benefits' is distinct from '[]'::jsonb or (arm ? 'cheque' and arm ? 'menuOffer')
+     or not exists(select from app_private.crm_b6_batch_v1 b
+       join app_private.crm_group_history_v1 h on (h.id,h.version)=(b.draft,b.revision)
+       join app_private.crm_group_cuts_v1 c on c.cut_id=h.cut_id
+       where b.draft=p_id and c.source=src and exists(select from jsonb_array_elements(h.plan->'groups') g where g=arm))
+   then raise exception 'Oferta fuera del reparto.' using errcode='P6101';end if;
+   rules:=(rules-'coupon_draft')||jsonb_build_object('b6_scoped',true,'play_type',def->>'kind');
+ end if;
  insert into app_private.crm_b6_permit_v1(series_key) values(series);
  insert into public.crm_plays(
    series_key,name,description,rules_snapshot,metric_window,gift_product_id,gift_quantity,
@@ -70,7 +81,7 @@ begin
    benefit_fulfillment,overlap_policy,benefit_stack_policy,advisor_guidance,greeting_template,
    message_template,evaluation_window_days,starts_at,ends_at,created_by_user_id)
  values(series,def->>'name',null,rules,(src->>'metric_window')::int,
-   (anchor->>'productId')::bigint,case when greeting then 1 else (anchor->>'quantity')::numeric end,
+   (anchor->>'productId')::bigint,case when greeting or scoped then 1 else (anchor->>'quantity')::numeric end,
    case when greeting then 'single' else def->>'benefitSelectionMode' end,
    case when greeting then 'none' else def->>'purchaseRequirementMode' end,
    case when not greeting and def->>'purchaseRequirementMode'='minimum_order' then (def->>'minimumOrderAmountUsd')::numeric end,

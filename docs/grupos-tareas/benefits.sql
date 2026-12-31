@@ -28,6 +28,16 @@ begin
  end if;
  select count(*) into option_count from public.crm_play_benefits where play_id=p_play_id;
  coupon:=nullif(meta.arm->'coupon','null'::jsonb);
+ if meta.rules->'b6_scoped'='true'::jsonb then
+   if option_count<>0 or coupon is not null or meta.kind<>'benefit' or meta.arm->'benefits' is distinct from '[]'::jsonb
+     or not coalesce((meta.brand='vivo' and meta.rules->>'play_type' in ('new_client','reconnect')
+       and meta.arm->'cheque'=jsonb_build_object('version',1,'kind',meta.rules->>'play_type','valueCents',400,'minimumCents',1500)
+       and not (meta.arm ? 'menuOffer'))
+       or (meta.brand='muerdeme' and meta.arm#>>'{menuOffer,arm}' in ('A','B')
+         and jsonb_array_length(meta.arm#>'{menuOffer,burgers}')=4 and not (meta.arm ? 'cheque')),false)
+   then raise exception 'La oferta no coincide con el diseño.' using errcode='P6101';end if;
+   return;
+ end if;
  if meta.kind='contact' then
    if option_count<>0 or meta.arm->'benefits' is distinct from '[]'::jsonb
        or coupon is not null or nullif(meta.rules->'coupon_draft','null'::jsonb) is not null then

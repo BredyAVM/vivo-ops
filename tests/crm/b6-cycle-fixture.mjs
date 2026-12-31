@@ -188,7 +188,7 @@ export const reserve=(db,t,order)=>db.query(`insert into order_items(order_id,pr
 // Direct synthetic links only. Reuse the actual sale resolver, stock delta,
 // opening checks and ready/exit code. No MD recipe or real stock is read.
 export async function installStock(db){
-  assert.ok(db instanceof PGlite);
+  await assertLab(db);
   const fixture=name=>read('tests/brands/fixtures/inventory-'+name+'.sql');
   const ledger=fixture('ledger-test-support');
   const ready=read('tests/inventory/ready-consumption.test.mts');
