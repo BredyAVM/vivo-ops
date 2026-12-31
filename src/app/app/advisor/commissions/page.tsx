@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getAuthContext } from '@/lib/auth';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
+import { agendaOrigin, periodForAgenda } from '@/lib/daily-tasks/navigation';
 import { formatOrderDisplayNumber } from '@/lib/orders/order-labels';
 import { calculateAdvisorGoalScore, type AdvisorGoalMetricKey } from '@/lib/commissions/goal-engine';
 import { summarizeAdvisorNewClients } from '@/lib/commissions/commercial-criteria';
@@ -48,7 +49,7 @@ type CommissionDetail =
   | 'deductions-gifts'
   | 'payable';
 
-type SearchParams = Promise<{ period?: string; detail?: string }>;
+type SearchParams = Promise<{ period?: string; detail?: string; returnTo?: string }>;
 
 type PeriodRow = {
   id: number | string;
@@ -300,9 +301,6 @@ function getCommissionDetail(value: string | null | undefined): CommissionDetail
   return details.includes(value as CommissionDetail) ? (value as CommissionDetail) : null;
 }
 
-function commissionHref(periodId: number | string, detail?: CommissionDetail) {
-  return `/app/advisor/commissions?period=${periodId}${detail ? `&detail=${detail}#commission-detail` : ''}`;
-}
 
 function CommissionSummaryLink({
   label,
@@ -483,7 +481,12 @@ export default async function AdvisorCommissionsPage({ searchParams }: { searchP
 
   const periods = (periodData ?? []) as PeriodRow[];
   const requestedPeriodId = Number(params.period || 0);
-  const selectedPeriod = periods.find((period) => Number(period.id) === requestedPeriodId) ?? periods[0] ?? null;
+  const origin = agendaOrigin(params.returnTo);
+  const selectedPeriod = periods.find((period) => Number(period.id) === requestedPeriodId) ?? periodForAgenda(periods, origin);
+  function commissionHref(periodId: number | string, detail?: CommissionDetail) {
+    const href = `/app/advisor/commissions?period=${periodId}${detail ? '&detail=' + detail : ''}`;
+    return (origin ? withAdvisorReturnTo(href, origin.href) : href) + (detail ? '#commission-detail' : '');
+  }
   const goalScoring = resolveAdvisorGoalScoringConfiguration(
     readAdvisorGoalPeriodConfig(selectedPeriod?.goal_config), selectedPeriod?.date_from, periods,
   );
@@ -839,17 +842,25 @@ export default async function AdvisorCommissionsPage({ searchParams }: { searchP
       </> : null}
 
       <SectionCard title="Período" subtitle="Selecciona el cierre que quieres revisar.">
+        {origin && <p className="mb-2 text-sm text-zinc-300">
+          Tareas del {dateLabel(origin.from)} al {dateLabel(origin.until)}. Las metas corresponden al período completo.
+          {!selectedPeriod && periods.length > 0 && ' Elige un período para consultar sus metas.'}
+        </p>}
         {periodError ? (
           <EmptyBlock title="No se pudieron cargar los períodos" detail={periodError.message} />
         ) : periods.length === 0 ? (
           <EmptyBlock title="Sin períodos" detail="Administración todavía no ha creado períodos de comisión." />
         ) : (
           <form className="grid grid-cols-[1fr_auto] gap-2" action="/app/advisor/commissions" method="get">
+            {origin && <input type="hidden" name="returnTo" value={origin.href} />}
             <select
               name="period"
+              key={selectedPeriod?.id ?? 'choose'}
+              required
               defaultValue={String(selectedPeriod?.id || '')}
               className="h-11 min-w-0 rounded-[14px] border border-[#2A3040] bg-[#0D1017] px-3 text-sm text-[#F5F7FB]"
             >
+              {!selectedPeriod && <option value="" disabled>Selecciona un período</option>}
               {periods.map((period) => (
                 <option key={period.id} value={period.id}>
                   {period.name} · {dateLabel(period.date_from)} al {dateLabel(period.date_to)}

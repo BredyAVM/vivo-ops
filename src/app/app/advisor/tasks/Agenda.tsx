@@ -6,6 +6,8 @@ import { useContext, useEffect, useRef, useState, useTransition } from 'react';
 import { GoalsVisibility } from '../GoalsVisibility';
 import { saveDailyTask } from '@/app/app/daily-task-actions';
 import type { AgendaData, Task } from '@/lib/daily-tasks/model';
+import { agendaHref } from '@/lib/daily-tasks/navigation';
+import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
 
 const path = '/app/advisor/tasks';
 const brandNames = { vivo: 'VIVO Fritos', muerdeme: 'Muérdeme' };
@@ -20,7 +22,7 @@ const card = 'rounded-2xl border border-[#262D3B] bg-[#12151D]';
 const control = 'min-h-11 rounded-xl border border-[#343C4E] bg-[#12151D] px-3 text-sm text-[#F5F7FB]';
 const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F0D000]';
 
-function DateRange({ from, until }: Pick<AgendaData, 'from' | 'until'>) {
+function DateRange({ from, until, brand }: Pick<AgendaData, 'from' | 'until'> & { brand: string }) {
   const [error, setError] = useState(false);
   return (
     <form action={path} method="get" onSubmit={event => {
@@ -32,6 +34,7 @@ function DateRange({ from, until }: Pick<AgendaData, 'from' | 'until'>) {
       }
     }} className="space-y-2">
       <input type="hidden" name="view" value="period" />
+      {brand && <input type="hidden" name="brand" value={brand} />}
       <div className="flex flex-wrap items-end gap-2">
         {([['from', 'Desde', from], ['until', 'Hasta', until]] as const).map(([name, title, value]) =>
           <label key={name} className="min-w-0 flex-1 basis-36 text-xs text-[#B2BDCF]">
@@ -72,10 +75,11 @@ function organize(data: AgendaData, brand: string) {
   return { target, done, previous, next, pending: ordered, history, withdrawn, early, resumed, finished: finished.length };
 }
 
-export default function Agenda({ data }: { data: AgendaData }) {
+export default function Agenda({ data, initialBrand = '' }: { data: AgendaData; initialBrand?: string }) {
   const showGoals = useContext(GoalsVisibility);
   const router = useRouter();
-  const [brand, setBrand] = useState('');
+  const [brand, setBrand] = useState(initialBrand);
+  const returnTo = agendaHref(data, brand);
   const [busy, start] = useTransition();
   const [saving, setSaving] = useState('');
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
@@ -155,7 +159,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
           </div>
           {task.status === 'open' && task.outreach && (
             <Link prefetch={false} className={control + ' flex items-center text-yellow-200 ' + focus}
-              href={'/app/advisor/plays?play=' + task.outreach.play + '&focusMember=' + task.outreach.member}>
+              href={withAdvisorReturnTo('/app/advisor/plays?play=' + task.outreach.play + '&focusMember=' + task.outreach.member, returnTo)}>
               {task.outreach.step === 'contact' ? 'Abrir saludo' : task.outreach.step === 'follow_up' ? 'Abrir seguimiento' : 'Abrir gestión'} →
             </Link>
           )}
@@ -178,7 +182,7 @@ export default function Agenda({ data }: { data: AgendaData }) {
         <h1 className="text-xl font-semibold tracking-tight">Tareas</h1>
         <p className="mt-1 text-xs text-[#B2BDCF]">{from === until ? label(from) : label(from) + ' – ' + label(until)}</p>
       </div>
-      {showGoals && <Link href="/app/advisor/commissions" prefetch={false} className={control + ' flex items-center ' + focus}>Ver Metas</Link>}
+      {showGoals && <Link href={withAdvisorReturnTo('/app/advisor/commissions', returnTo)} prefetch={false} className={control + ' flex items-center ' + focus}>Ver Metas</Link>}
       <button type="button" className={control + ' ' + focus} disabled={busy}
         onClick={() => start(() => router.refresh())}>Actualizar</button>
       <select aria-label="Filtrar por marca" value={brand} onChange={e => setBrand(e.target.value)}
@@ -190,14 +194,14 @@ export default function Agenda({ data }: { data: AgendaData }) {
     </header>
     <nav aria-label="Vista de tareas" className="grid grid-cols-3 gap-1 rounded-2xl bg-[#171B24] p-1 text-sm font-semibold">
       {(['today', 'week', 'period'] as const).map(v =>
-        <Link key={v} href={path + '?view=' + v} prefetch={false}
+        <Link key={v} href={path + '?view=' + v + (brand ? '&brand=' + brand : '')} prefetch={false}
           aria-current={v === view ? 'page' : undefined}
           className={'flex min-h-11 items-center justify-center rounded-xl ' + focus +
             (v === view ? ' bg-[#F0D000] text-[#12151D]' : ' text-[#C4CCDC] hover:bg-[#262D3B]')}>
           {viewNames[v]}
         </Link>)}
     </nav>
-    {view === 'period' && <DateRange key={from + until} from={from} until={until} />}
+    {view === 'period' && <DateRange key={from + until} from={from} until={until} brand={brand} />}
     <section className={card + ' space-y-3 p-4 tabular-nums'} aria-label="Progreso de tareas">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-medium text-[#C4CCDC]">

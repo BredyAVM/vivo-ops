@@ -1,11 +1,13 @@
 import { loadAgenda } from '@/lib/daily-tasks/server';
 import type { Query } from '@/lib/daily-tasks/model';
 import Agenda from './Agenda';
+import { taskBrand } from '@/lib/daily-tasks/navigation';
 
 export const dynamic = 'force-dynamic';
 
 export default async function DailyTasksPage({searchParams}: {searchParams: Promise<Query>}) {
-  const result = await loadAgenda('advisor', await searchParams);
+  const query = await searchParams;
+  const result = await loadAgenda('advisor', query);
   if (!result.data) return (
     <div className="mx-auto max-w-xl p-4 text-sm">
       <h1 className="text-xl font-bold">Tareas</h1>
@@ -13,5 +15,6 @@ export default async function DailyTasksPage({searchParams}: {searchParams: Prom
       <a href="/app/advisor/tasks" className="underline">Volver a consultar</a>
     </div>
   );
-  return <Agenda data={result.data}/>;
+  const brand = taskBrand(query.brand);
+  return <Agenda key={brand} initialBrand={brand} data={result.data}/>;
 }

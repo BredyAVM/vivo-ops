@@ -115,7 +115,7 @@ async function renderAdvisorPage(detail = 'payable', scenario = 'released', opti
   }
   const before = JSON.stringify({ closure, live });
   const Page = load(path.join(root, 'src/app/app/advisor/commissions/page.tsx')).default;
-  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ period: '10', detail }) }));
+  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve(options.query ?? { period: '10', detail }) }));
   if (JSON.stringify({ closure, live }) !== before) throw new Error('Rendering mutated the agreement or live data');
   return { html, reads };
 }

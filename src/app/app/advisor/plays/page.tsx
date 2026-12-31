@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { allowedOutreach } from '@/lib/crm/preference-outreach';
 import { getAuthContext } from '@/lib/auth';
 import { withAdvisorReturnTo } from '@/lib/advisor-navigation';
+import { agendaOrigin } from '@/lib/daily-tasks/navigation';
 import { EmptyBlock, StatusBadge } from '../advisor-ui';
 import PlayConditionsCard from './PlayConditionsCard';
 import { normalizePhoneDetailed } from '@/lib/phone/normalize-phone';
@@ -92,7 +93,7 @@ type MemberRow = {
 };
 
 type ViewFilter = 'all' | 'pending' | 'follow_up' | 'contacted' | 'responded' | 'launched' | 'converted' | 'no_apply';
-type SearchParams = Promise<{ focusMember?: string; play?: string; view?: string; month?: string }>;
+type SearchParams = Promise<{ focusMember?: string; play?: string; view?: string; month?: string; returnTo?: string }>;
 
 const dateTimeFormatter = new Intl.DateTimeFormat('es-VE', {
   day: '2-digit',
@@ -250,8 +251,9 @@ function viewValue(value: string | undefined): ViewFilter {
     : 'all';
 }
 
-function MonthPicker({ month, months }: { month: string; months: string[] }) {
+function MonthPicker({ month, months, returnTo }: { month: string; months: string[]; returnTo?: string }) {
   return <form action="/app/advisor/plays" method="get" className="flex items-center gap-2 px-1">
+    {returnTo && <input type="hidden" name="returnTo" value={returnTo} />}
     <label htmlFor="plays-month" className="text-xs text-[#AAB2C5]">Mes</label>
     <select key={month} id="plays-month" name="month" defaultValue={month} className="h-10 min-w-0 flex-1 rounded-xl border border-[#2A3040] bg-[#12151D] px-3 text-xs text-[#F5F7FB]">
       {months.map(value => <option key={value} value={value}>{advisorMonthLabel(value)}</option>)}
@@ -327,7 +329,9 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const period = advisorPlayPeriod(playsResult.data, query, requestNow);
   const plays = period.plays as PlayRow[];
   const selectedPlay = plays.find((play) => Number(play.id) === requestedPlayId) ?? plays[0] ?? null;
-  const monthPicker = <MonthPicker month={period.selectedMonth} months={period.months} />;
+  const origin = agendaOrigin(query.returnTo, requestNow);
+  const fromAgenda = (href: string) => origin ? withAdvisorReturnTo(href, origin.href) : href;
+  const monthPicker = <MonthPicker month={period.selectedMonth} months={period.months} returnTo={origin?.href} />;
 
   if (query.focusMember && (!selectedPlay || Number(selectedPlay.id) !== requestedPlayId)) {
     return <EmptyBlock title="Esta tarea ya no está disponible" detail="Actualiza tu agenda antes de continuar." />;
@@ -492,7 +496,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
   const visibleMembers = (view === 'no_apply' ? noApplyMembers : members)
     .filter((member) => view === 'no_apply' || memberMatchesView(member, view, now))
     .sort((left, right) => sortMembers(left, right, now));
-  const currentHref = advisorPlaysHref(selectedPlay.id, period.selectedMonth, view);
+  const currentHref = fromAgenda(advisorPlaysHref(selectedPlay.id, period.selectedMonth, view));
   const filters: Array<{ value: ViewFilter; label: string; count: number }> = [
     { value: 'all', label: 'Todos', count: members.length },
     { value: 'pending', label: 'Sin tocar', count: pendingCount },
@@ -517,7 +521,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
             return (
               <Link
                 key={String(play.id)}
-                href={advisorPlaysHref(play.id, period.selectedMonth)}
+                href={fromAgenda(advisorPlaysHref(play.id, period.selectedMonth))}
                 aria-current={active ? 'page' : undefined}
                 className={[
                   'inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-[11px] font-semibold',
@@ -608,7 +612,7 @@ export default async function AdvisorPlaysPage({ searchParams }: { searchParams?
           return (
             <Link
               key={filter.value}
-              href={advisorPlaysHref(selectedPlay.id, period.selectedMonth, filter.value)}
+              href={fromAgenda(advisorPlaysHref(selectedPlay.id, period.selectedMonth, filter.value))}
               aria-current={active ? 'page' : undefined}
               className={[
                 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium',
