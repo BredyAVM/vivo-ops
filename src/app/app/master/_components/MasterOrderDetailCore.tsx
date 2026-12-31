@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import PaymentRateReview from '@/components/orders/PaymentRateReview';
 import { orderDetailCollectionSnapshot, orderDetailLineBs, orderDetailLineCurrency, orderDetailPrimaryCurrency } from "@/lib/orders/detail-money-presentation";
 import { sortOrderItemsByPriority } from "@/lib/orders/order-item-priority";
-import CrmOrderValidityPanel from "../ops/CrmOrderValidityPanel";
+import CrmOrderValidityPanel, { CrmOrderRecovery } from "../ops/CrmOrderValidityPanel";
 import RewardOrderBadge, {type RewardOrderFunding} from '@/components/rewards/RewardOrderBadge';
 import {
   formatOrderDisplayNumber,
@@ -148,6 +148,7 @@ export type MasterOrderDetailOrder = {
   discountPct: number | null;
   discountAmountUsd: number;
   discountAmountBs: number;
+  receiptBenefit?: { brand: 'vivo' | 'muerdeme'; usd: number; bs: number } | null;
   invoiceTaxPct: number | null;
   invoiceTaxAmountUsd: number;
   invoiceTaxAmountBs: number;
@@ -321,6 +322,8 @@ export function buildMasterOrderWhatsAppSummary(order: MasterOrderDetailOrder) {
       discountPct: order.discountPct,
       discountAmountBs: order.discountAmountBs,
       discountAmountUsd: order.discountAmountUsd,
+      benefitAmountUsd: order.receiptBenefit?.usd,
+      benefitAmountBs: order.receiptBenefit?.bs,
       invoiceTaxPct: order.invoiceTaxPct,
       invoiceTaxAmountBs: order.invoiceTaxAmountBs,
       invoiceTaxAmountUsd: order.invoiceTaxAmountUsd,
@@ -558,6 +561,8 @@ export function MasterOrderDetailBody({
     return (
       <div className="mt-4 rounded-xl border border-[#242433] bg-[#121218] p-3">
         <div className="text-sm font-semibold text-[#F5F5F7]">Pedido</div>
+        {order.status === 'cancelled' && order.receiptBenefit && process.env.NEXT_PUBLIC_VIVO_B6_RECOVERY === '1'
+          ? <CrmOrderRecovery key={order.id} orderId={order.id} /> : null}
         {order.status !== 'delivered' && order.status !== 'cancelled' && lines.some((line) => line.crmPlayName) ? (
           <details className="mt-3 text-xs">
             <summary className="cursor-pointer text-amber-200">Vigencia y excepciones de jugada</summary>
@@ -601,6 +606,12 @@ export function MasterOrderDetailBody({
             <div className="flex items-center justify-between text-orange-300">
               <span>Descuento{order.discountPct != null ? ` (${order.discountPct}%)` : ""}</span>
               {summaryAmount(-order.discountAmountUsd, -order.discountAmountBs)}
+            </div>
+          ) : null}
+          {order.receiptBenefit ? (
+            <div className="flex items-center justify-between gap-2 text-emerald-300">
+              <span>Beneficio de Jugada · {order.receiptBenefit.brand === 'vivo' ? 'VIVO Fritos' : 'Muérdeme'}</span>
+              {summaryAmount(-order.receiptBenefit.usd, -order.receiptBenefit.bs)}
             </div>
           ) : null}
           {order.invoiceTaxAmountUsd > 0.005 || order.invoiceTaxAmountBs > 0.5 ? (

@@ -239,12 +239,12 @@ export async function installStock(db){
   await db.exec('create trigger inventory_order_sale_cutover_v1 after update of status on orders for each row execute function app_private.inventory_order_sale_cutover_trigger_v1()');
 }
 
-export async function payment(db,amount,currency){
+export async function payment(db,amount,currency,orderId=601){
   const {id,date}=await row(db,`insert into payment_reports(order_id,status,operation_date,reported_currency_code,
     reported_amount,reported_amount_usd_equivalent,reported_exchange_rate_ves_per_usd,reported_money_account_id,created_by_user_id)
-    values(601,'pending',current_date,$1::public.currency_code,$2,round($2::numeric/case when $1='USD' then 1 else 10 end,2),
+    values($3,'pending',current_date,$1::public.currency_code,$2,round($2::numeric/case when $1='USD' then 1 else 10 end,2),
       case when $1='USD' then null else 10 end,case when $1='USD' then 2 else 1 end,auth.uid())
-    returning id,operation_date::text as date`,[currency,amount]);
+    returning id,operation_date::text as date`,[currency,amount,orderId]);
   const command=JSON.stringify({reportId:Number(id),accountId:currency==='USD'?2:1,currency,amount,
     rate:currency==='USD'?null:10,date,handling:null,changeLines:[],requireExplicitHandling:true});
   const submit=async()=> (await row(db,'select app_private.confirm_payment_report_atomic_v1($1) result',[command])).result;
@@ -254,8 +254,8 @@ export async function payment(db,amount,currency){
   return movementId;
 }
 
-export async function checkBalance(db,paid,pending){
-  const state=await row(db,'select * from public.get_order_financial_state(601,current_date,10)');
+export async function checkBalance(db,paid,pending,orderId=601){
+  const state=await row(db,'select * from public.get_order_financial_state($1,current_date,10)',[orderId]);
   assert.deepEqual([Number(state.confirmed_paid_usd),Number(state.pending_usd)],[paid,pending]);
 }
 export const redemption=(db)=>row(db,`select r.status, r.reserved_by_user_id actor, r.advisor_charge_usd::float advisor,

@@ -1,4 +1,6 @@
 'use server';
+import { withB6Decision } from '@/lib/crm/b6-order';
+import type { B6Decision } from '@/lib/crm/b6-order-contract';
 import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded } from '@/lib/brands/muerdeme-shipping';
 
 import { preserveAdvisorCommissionWorkflowSnapshot } from '@/lib/commissions/workflow-snapshot';
@@ -7096,6 +7098,7 @@ async function generateUniqueOrderNumber(supabase: Awaited<ReturnType<typeof cre
 }
 
 export async function createOrderAction(input: {
+  b6Decision?: B6Decision;
   salesChannel?: 'in_person' | 'whatsapp' | 'advisor';
   source: 'advisor' | 'master' | 'walk_in';
   attributedAdvisorUserId: string | null;
@@ -7176,6 +7179,14 @@ export async function createOrderAction(input: {
 
   const source = input.source;
   const fulfillment = input.fulfillment;
+
+  if (input.b6Decision?.apply && (source !== 'advisor' || !input.selectedClientId ||
+      !input.attributedAdvisorUserId || input.salesChannel === 'in_person' ||
+      !Array.isArray(input.items) ||
+      input.items.some(i=>i.adminPriceOverrideUsd!=null || i.adminCommissionOverrideChanged ||
+        i.adminCommissionOverrideMode!=null || i.crmPlayMemberId!=null || i.rewardGrantId!=null))) {
+    throw new Error('Revisa el asesor, el cliente y los ajustes antes de aplicar el beneficio.');
+  }
 
   if (!['advisor', 'master', 'walk_in'].includes(source)) {
     throw new Error('Source inválido.');
@@ -7382,8 +7393,6 @@ export async function createOrderAction(input: {
     ? Number(Math.max(0, Math.min(totalUsd, Number.isFinite(requestedClientFundUsd) ? requestedClientFundUsd : 0)).toFixed(2))
     : 0;
 
-  const orderNumber = await generateUniqueOrderNumber(supabase);
-
   const extraFields = {
     schedule: {
       date: input.deliveryDate,
@@ -7453,42 +7462,13 @@ export async function createOrderAction(input: {
     },
   };
 
-  const { data: createdOrder, error: orderError } = await supabase
-    .from('orders')
-    .insert({
-      order_number: orderNumber,
-      client_id: clientId,
-      created_by_user_id: user.id,
-      attributed_advisor_id: attributedAdvisorId,
-      source,
-      sales_channel: input.salesChannel ?? (source === 'walk_in' ? 'in_person' : 'advisor'),
-      fulfillment,
-      status: 'created',
-      total_usd: totalUsd,
-      total_bs_snapshot: totalBs,
-      is_price_locked: false,
-      delivery_address: fulfillment === 'delivery' ? input.deliveryAddress.trim() || null : null,
-      receiver_name: input.receiverName.trim() || null,
-      receiver_phone: input.receiverPhone.trim() ? normalizePhone(input.receiverPhone) : null,
-      notes: input.note.trim() || null,
-      extra_fields: extraFields,
-    })
-    .select('id')
-    .single();
-
-  if (orderError) {
-    throw new Error(orderError.message);
-  }
-
-  const orderId = Number(createdOrder.id);
-
   const adminOverrideTimestamp = new Date().toISOString();
 
-  const itemsPayload = input.items.map((item, idx) => {
+  const buildItems = (orderId?: number) => input.items.map((item, idx) => {
     const snapshot = itemSnapshots[idx];
 
     return {
-    order_id: orderId,
+    ...(orderId == null ? {} : {order_id: orderId}),
     product_id: item.productId,
     qty: Number(item.qty || 0),
     pricing_origin_currency: item.sourcePriceCurrency,
@@ -7517,6 +7497,61 @@ export async function createOrderAction(input: {
         : null,
     };
   });
+
+  // Keep the original Master path for ordinary orders. A benefit requires the
+  // existing atomic writer, not a second insert or a later change to the price.
+  if (input.b6Decision?.apply) {
+    const {data,error} = await supabase.rpc('advisor_create_order_atomic_v1', {
+      p_request_id:input.b6Decision.requestId!,
+      p_client_id:clientId, p_fulfillment:fulfillment,
+      p_total_usd:totalUsd, p_total_bs_snapshot:totalBs,
+      p_delivery_address:extraFields.delivery.address,
+      p_receiver_name:extraFields.receiver.name,p_receiver_phone:extraFields.receiver.phone,
+      p_notes:extraFields.note,
+      p_extra_fields:withB6Decision(extraFields,input.b6Decision,attributedAdvisorId),
+      p_items:buildItems(),p_draft_id:null,
+    });
+    if (error) throw new Error(error.message);
+    const saved = data as {orderId?:number;orderNumber?:string}|null;
+    const id = Number(saved?.orderId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Verifica la orden antes de reintentar.');
+    revalidatePath('/app/master/dashboard');
+    revalidatePath('/app/master/ops');
+    revalidatePath('/app/admin/ordenes');
+    revalidatePath('/app/advisor/orders');
+    return {id,orderNumber:String(saved?.orderNumber || '')};
+  }
+  const orderNumber = await generateUniqueOrderNumber(supabase);
+  const { data: createdOrder, error: orderError } = await supabase
+    .from('orders')
+    .insert({
+      order_number: orderNumber,
+      client_id: clientId,
+      created_by_user_id: user.id,
+      attributed_advisor_id: attributedAdvisorId,
+      source,
+      sales_channel: input.salesChannel ?? (source === 'walk_in' ? 'in_person' : 'advisor'),
+      fulfillment,
+      status: 'created',
+      total_usd: totalUsd,
+      total_bs_snapshot: totalBs,
+      is_price_locked: false,
+      delivery_address: fulfillment === 'delivery' ? input.deliveryAddress.trim() || null : null,
+      receiver_name: input.receiverName.trim() || null,
+      receiver_phone: input.receiverPhone.trim() ? normalizePhone(input.receiverPhone) : null,
+      notes: input.note.trim() || null,
+      extra_fields: input.b6Decision ? withB6Decision(extraFields,input.b6Decision) : extraFields,
+    })
+    .select('id')
+    .single();
+
+  if (orderError) {
+    throw new Error(orderError.message);
+  }
+
+  const orderId = Number(createdOrder.id);
+
+  const itemsPayload = buildItems(orderId);
 
   const { data: insertedItems, error: itemsError } = await supabase
     .from('order_items')
@@ -7912,6 +7947,7 @@ export async function updateDeliveredOrderPaymentIntentAction(input: {
 }
 
 export async function updateOrderAction(input: {
+  b6Decision?: B6Decision;
   preserveClientCommercialProfile?: boolean;
   orderId: number;
   expectedLastModifiedAt?: string | null;
@@ -8390,7 +8426,7 @@ export async function updateOrderAction(input: {
     receiver_name: input.receiverName.trim() || null,
     receiver_phone: input.receiverPhone.trim() ? normalizePhone(input.receiverPhone) : null,
     notes: input.note.trim() || null,
-    extra_fields: extraFields,
+    extra_fields: withB6Decision(extraFields,input.b6Decision),
     last_modified_at: nowIso,
     last_modified_by: user.id,
   };
@@ -8491,7 +8527,14 @@ export async function updateOrderAction(input: {
     throw new Error(atomicSaveError.message);
   }
 
-  const atomicSaveResult = atomicSaveResultRaw as unknown as { item_ids?: unknown } | null;
+  const atomicSaveResult = atomicSaveResultRaw as unknown as {
+    item_ids?: unknown; total_usd?: number; total_bs?: number; b6_pricing?: Record<string, unknown>;
+  } | null;
+  const recordedUsd = input.b6Decision?.apply ? Number(atomicSaveResult?.total_usd) : totalUsd;
+  const recordedBs = input.b6Decision?.apply ? Number(atomicSaveResult?.total_bs) : totalBs;
+  const recordedExtra = input.b6Decision?.apply
+    ? {...extraFields,pricing:atomicSaveResult?.b6_pricing}
+    : orderUpdatePayload.extra_fields;
   const insertedItemIds = Array.isArray(atomicSaveResult?.item_ids)
     ? atomicSaveResult.item_ids.map((id: unknown) => Number(id))
     : [];
@@ -8695,8 +8738,8 @@ export async function updateOrderAction(input: {
           next_fx_rate: fxRateAdjustmentEntry.next_fx_rate,
           previous_total_usd: Number(currentOrder.total_usd ?? 0),
           previous_total_bs: Number(currentOrder.total_bs_snapshot ?? 0),
-          next_total_usd: totalUsd,
-          next_total_bs: totalBs,
+          next_total_usd: recordedUsd,
+          next_total_bs: recordedBs,
         },
         created_by_user_id: user.id,
       });
@@ -8735,9 +8778,9 @@ export async function updateOrderAction(input: {
       receiver_name: input.receiverName.trim() || null,
       receiver_phone: input.receiverPhone.trim() ? normalizePhone(input.receiverPhone) : null,
       notes: input.note.trim() || null,
-      total_usd: totalUsd,
-      total_bs_snapshot: totalBs,
-      extra_fields: extraFields,
+      total_usd: recordedUsd,
+      total_bs_snapshot: recordedBs,
+      extra_fields: recordedExtra,
     };
 
     const changedFields = Object.keys(afterSnapshot).filter((key) => {
@@ -8801,9 +8844,9 @@ export async function updateOrderAction(input: {
     receiver_name: input.receiverName.trim() || null,
     receiver_phone: input.receiverPhone.trim() ? normalizePhone(input.receiverPhone) : null,
     notes: input.note.trim() || null,
-    total_usd: totalUsd,
-    total_bs_snapshot: totalBs,
-    extra_fields: extraFields,
+    total_usd: recordedUsd,
+    total_bs_snapshot: recordedBs,
+    extra_fields: recordedExtra,
   };
 
   const changedFields = Object.keys(afterSnapshot).filter((key) => {

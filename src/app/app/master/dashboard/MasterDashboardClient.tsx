@@ -1042,6 +1042,7 @@ type PaymentReportItem = {
 };
 
 type OrderEditMeta = {
+  receiptBenefit?: (NonNullable<MasterOrderDetailOrder['receiptBenefit']> & { ordinaryUsd: number; ordinaryBs: number }) | null;
   clientId: number | null;
   source: 'advisor' | 'master' | 'walk_in';
   attributedAdvisorUserId: string | null;
@@ -3086,13 +3087,16 @@ function lineTextWhatsAppStyle(line: OrderLine) {
 }
 
 function toMasterOrderDetailOrder(order: Order): MasterOrderDetailOrder {
-  const discountAmountUsd =
+  // A verified Jugada already reduced the stored total. Its ordinary
+  // discount was recorded separately before applying the benefit.
+  const receiptBenefit = order.editMeta.receiptBenefit;
+  const discountAmountUsd = receiptBenefit ? receiptBenefit.ordinaryUsd :
     order.editMeta.discountEnabled &&
     order.editMeta.subtotalUsd != null &&
     order.editMeta.subtotalAfterDiscountUsd != null
       ? Math.max(0, order.editMeta.subtotalUsd - order.editMeta.subtotalAfterDiscountUsd)
       : 0;
-  const discountAmountBs =
+  const discountAmountBs = receiptBenefit ? receiptBenefit.ordinaryBs :
     order.editMeta.discountEnabled &&
     order.editMeta.subtotalBs != null &&
     order.editMeta.subtotalAfterDiscountBs != null
@@ -3150,6 +3154,7 @@ function toMasterOrderDetailOrder(order: Order): MasterOrderDetailOrder {
     deliveryNoteSnapshot: order.editMeta.deliveryNoteSnapshot,
     fxRate: order.editMeta.fxRate,
     discountPct: order.editMeta.discountEnabled ? order.editMeta.discountPct : null,
+    receiptBenefit,
     discountAmountUsd,
     discountAmountBs,
     invoiceTaxPct: order.editMeta.invoiceTaxPct,

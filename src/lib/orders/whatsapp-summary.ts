@@ -29,6 +29,8 @@ export type WhatsAppSummaryPrice = {
   discountPct?: number | null;
   discountAmountBs?: number | null;
   discountAmountUsd?: number | null;
+  benefitAmountUsd?: number | null;
+  benefitAmountBs?: number | null;
   invoiceTaxPct?: number | null;
   invoiceTaxAmountBs?: number | null;
   invoiceTaxAmountUsd?: number | null;
@@ -325,6 +327,7 @@ export function buildWhatsAppOrderSummaryText(input: WhatsAppOrderSummaryInput) 
   const price = input.price;
   const deliverySchedule = buildDeliveryScheduleText(input);
   const showSubtotal =
+    Number(price.benefitAmountUsd || 0) > 0 ||
     Number(price.discountAmountBs || 0) > 0 ||
     Number(price.discountAmountUsd || 0) > 0 ||
     Number(price.invoiceTaxAmountBs || 0) > 0 ||
@@ -370,6 +373,9 @@ export function buildWhatsAppOrderSummaryText(input: WhatsAppOrderSummaryInput) 
     parts.push(
       `*DESCUENTO (${Number(price.discountPct || 0)}%):* -${formatWhatsAppBs(Number(price.discountAmountBs || 0))} / -${formatWhatsAppUsd(Number(price.discountAmountUsd || 0))}`
     );
+  }
+  if (Number(price.benefitAmountUsd) > 0 && Number(price.benefitAmountBs) > 0) {
+    parts.push(`*BENEFICIO:* -${formatWhatsAppBs(Number(price.benefitAmountBs))} / -${formatWhatsAppUsd(Number(price.benefitAmountUsd))}`);
   }
   if (Number(price.invoiceTaxAmountBs || 0) > 0 || Number(price.invoiceTaxAmountUsd || 0) > 0) {
     parts.push(

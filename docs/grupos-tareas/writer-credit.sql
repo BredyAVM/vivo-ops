@@ -4,7 +4,8 @@ begin;
 create function app_private.crm_b6_writer_credit_v1(p_order bigint,p_extra jsonb,p_usd numeric,p_bs numeric)
 returns jsonb language plpgsql volatile security invoker set search_path='' as $writer$
 declare
-  req jsonb:=p_extra->'b6_request'; pricing jsonb:=p_extra->'pricing';
+  req jsonb:=(p_extra->'b6_request')-'expected'; pricing jsonb:=p_extra->'pricing';
+  expected jsonb:=p_extra#>'{b6_request,expected}';
   mid bigint; cert uuid; bottle bigint; credit jsonb; receipt jsonb;
   usd numeric; bs numeric; pct numeric; rate numeric; old_header record;
   offer jsonb; target text; cents bigint; local_cents bigint;
@@ -67,6 +68,8 @@ begin
       and i.line_total_usd>=0 and i.line_total_bs_snapshot>=0);
   cents:=(credit->>'creditCents')::bigint;
   local_cents:=(credit->>'creditBsCents')::bigint;
+  if expected is not null and expected is distinct from jsonb_build_object('usd',cents,'bs',local_cents)
+  then raise exception 'Cambió el importe del beneficio. Actualiza la orden antes de guardarla.' using errcode='P6505';end if;
   if usd-round(usd*pct/100,2) is distinct from p_usd or bs-round(bs*pct/100,2) is distinct from p_bs
     or (credit->>'baseCents')::bigint is distinct from 100*p_usd
     or (credit->>'baseBsCents')::bigint is distinct from 100*p_bs

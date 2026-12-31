@@ -38,6 +38,8 @@ test('LC • guarda el cheque con la orden del asesor y conserva la base sin mod
    await actor(db,uid(4));
    const delegated=await edit({expected:edited.last_modified_at,items:await writerLines(db,id)});
    assert.equal(delegated.total_usd,23);
+   assert.deepEqual(delegated.b6_pricing.b6_credit,saved.receipt);
+   assert.deepEqual([delegated.b6_pricing.total_usd,delegated.b6_pricing.total_bs],[23,230]);
    assert.deepEqual(await state(),saved);
    await actor(db,uid(1));
    const reconcile=async()=> (await row(db,'select app_private.crm_b6_reconcile_order_v1($1,$2) r',[id,target.mid])).r.state;

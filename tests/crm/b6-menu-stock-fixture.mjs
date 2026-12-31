@@ -33,7 +33,7 @@ export async function installMenuStock(db){
  await db.exec(`
    select set_config('request.jwt.claim.sub','${user(1)}',false);
    alter table orders add column sent_to_kitchen_by uuid;
-   alter table public.clients add column fund_balance_usd numeric default 0,add column updated_at timestamptz;
+   alter table public.clients add column if not exists fund_balance_usd numeric default 0,add column if not exists updated_at timestamptz;
    alter table crm_play_redemptions add column order_item_id bigint;
    create domain public.user_role as text;
    ${part(ledger,'create table public.inventory_planned_flows','create function app_private.inventory_item_is_initialized_v1')}

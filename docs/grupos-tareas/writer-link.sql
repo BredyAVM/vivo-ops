@@ -149,6 +149,12 @@ $check$||confirm_marker);
     raise exception 'El comprobante se genera al guardar.' using errcode='P6513';
   end if;
 $create$||new_marker);
+ -- The Master audit must use the same net receipt as the updated order.
+ if array_length(string_to_array(upd,$result$'last_modified_at', v_now
+  );$result$),1)<>2 then raise exception 'Revisar respuesta del editor.' using errcode='P6512';end if;
+ upd:=replace(upd,$result$'last_modified_at', v_now
+  );$result$,$result$'last_modified_at', v_now
+  ) || case when v_pricing ? 'b6_credit' then jsonb_build_object('b6_pricing',v_pricing) else '{}'::jsonb end;$result$);
  execute replace(upd,edit_marker,$edit$
   if v_extra ? 'b6_request' or v_order.extra_fields#>'{pricing,b6_credit}' is not null
      or v_extra#>'{pricing,b6_credit}' is not null then

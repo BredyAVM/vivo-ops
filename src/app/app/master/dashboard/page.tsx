@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   getOrderCommercialNetUsd,
   getOrderMoneySnapshot,
+  getOrderReceiptBenefit,
   getOrderRoundingClosureSnapshot,
 } from '@/lib/orders/order-money';
 import { sortOrderItemsByPriority } from '@/lib/orders/order-item-priority';
@@ -3178,6 +3179,7 @@ const productComponents = ((productComponentsData ?? []) as RawProductComponentR
     const isCancelled = row.status === 'cancelled';
     const clientFundUsedUsd = roundMoney(row.extra_fields?.payment?.client_fund_used_usd);
     const moneySnapshot = getOrderMoneySnapshot(row);
+    const receiptBenefit = getOrderReceiptBenefit(row);
     const financialState = financialStateByOrderId.get(row.id);
     const totalUsd = financialState
       ? roundMoney(financialState.total_usd)
@@ -3485,6 +3487,11 @@ return {
       notes: row.notes ?? '',
       lines,
             editMeta: {
+        receiptBenefit: receiptBenefit ? {
+          ...receiptBenefit,
+          ordinaryUsd: moneySnapshot.discountAmountUsd,
+          ordinaryBs: moneySnapshot.discountAmountBs,
+        } : null,
         clientId: row.client_id ?? null,
         source: row.source,
         attributedAdvisorUserId: row.attributed_advisor_id ?? null,

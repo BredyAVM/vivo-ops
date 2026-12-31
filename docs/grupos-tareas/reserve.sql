@@ -2,20 +2,29 @@
 -- roles, no public benefit, no mutation of orders, inventory or payments.
 begin;
 create table app_private.crm_b6_reservation_v1(
- member_id bigint primary key references public.crm_play_members(id),
- order_id bigint not null unique references public.orders(id),
+ member_id bigint not null references public.crm_play_members(id),
+ order_id bigint primary key references public.orders(id),
  client_id bigint not null references public.clients(id),
  advisor_id uuid not null, actor uuid not null,
  brand text not null check(brand in ('vivo','muerdeme')),
- state text not null check(state in ('reserved','cancelled','delivered','review')),
+ state text not null check(state in ('reserved','cancelled','delivered','review','superseded')),
+ recovery_ref uuid unique, recovery_actor uuid, recovery_at timestamptz,
+ prior_order_id bigint unique references app_private.crm_b6_reservation_v1(order_id),
+ check((recovery_ref is null and recovery_actor is null and recovery_at is null and state<>'superseded')
+    or (recovery_ref is not null and recovery_actor is not null and recovery_at is not null
+        and state in ('cancelled','superseded'))),
  credit_cents bigint not null check(credit_cents>0),
  base_cents bigint not null check(base_cents>credit_cents),
  revision integer not null check(revision>0),
  evidence jsonb not null,history jsonb not null,
  reserved_at timestamptz not null,updated_at timestamptz not null
 );
+-- The historical cancelled receipt remains addressable by order. Only a
+-- replacement in the SAME transaction can supersede an authorized hold.
+create unique index crm_b6_member_reservation_v1
+ on app_private.crm_b6_reservation_v1(member_id) where state<>'superseded';
 create unique index crm_b6_first_menu_reservation_v1
- on app_private.crm_b6_reservation_v1(client_id) where brand='muerdeme';
+ on app_private.crm_b6_reservation_v1(client_id) where brand='muerdeme' and state<>'superseded';
 alter table app_private.crm_b6_reservation_v1 enable row level security;
 revoke all on app_private.crm_b6_reservation_v1 from public,anon,authenticated,service_role;
 
@@ -54,6 +63,7 @@ $basket$;
 create function app_private.crm_b6_receipt_matches_v1(r app_private.crm_b6_reservation_v1)
 returns boolean language sql stable security invoker set search_path='' as $receipt$
  select exists(select from public.orders o where o.id=r.order_id
+    and (r.recovery_ref is null or o.status::text='cancelled')
     and (o.client_id,o.attributed_advisor_id)=(r.client_id,r.advisor_id)
     and 100*o.total_usd=r.base_cents-r.credit_cents
     and 100*o.total_bs_snapshot=(r.evidence->>'baseBsCents')::bigint-(r.evidence->>'creditBsCents')::bigint
@@ -63,18 +73,36 @@ returns boolean language sql stable security invoker set search_path='' as $rece
     and app_private.crm_b6_basket_v1(o.id)=r.evidence-array['quote','certificate','bottleItem','creditBsCents','ownerSince','playId']::text[])
 $receipt$;
 
+-- Recheck the old receipt and financial state both at authorization and at
+-- consumption. No reopening on a reversal, a payment, or a delivery attempt.
+create function app_private.crm_b6_clean_cancellation_v1(r app_private.crm_b6_reservation_v1)
+returns boolean language sql stable security invoker set search_path='' as $clean$
+ select exists(
+   select from public.orders o join lateral public.get_order_financial_state(o.id) f on f.order_id=o.id
+   where o.id=r.order_id and o.status::text='cancelled' and r.state='cancelled'
+     and app_private.crm_b6_receipt_matches_v1(r)
+     and f.order_status::text='cancelled' and f.total_usd=o.total_usd
+     and f.confirmed_paid_usd=0 and f.overpaid_usd=0 and f.client_fund_used_usd=0
+     and f.voided_movements_count=0 and f.pending_reports_count=0
+     and not exists(select from public.money_movements v where v.order_id=o.id)
+     and not exists(select from public.order_events e where e.order_id=o.id and e.event::text='delivered')
+     and not exists(select from public.order_balance_adjustments_v1 a where a.order_id=o.id)
+     and not exists(select from public.crm_play_redemptions d where d.play_member_id=r.member_id or d.order_id=o.id)
+ )
+$clean$;
+
 create function app_private.crm_b6_reserve_order_v1(
  p_order bigint,p_member bigint,p_certificate uuid default null,p_bottle_item bigint default null)
 returns jsonb language plpgsql volatile security invoker set search_path='' as $reserve$
 declare
  q jsonb; basket jsonb; proof jsonb; bind record; base bigint; local_base bigint;
- credit bigint; local_credit bigint; at_time timestamptz; prior boolean;
+ credit bigint; local_credit bigint; at_time timestamptz; prior boolean; recovered bigint; rev integer:=1;
  r app_private.crm_b6_reservation_v1%rowtype;
 begin
  -- Native authorization, committed opportunity and deterministic row locks
  -- (client, order, membership, lines, switch) precede the private record.
  q:=app_private.crm_b6_recheck_order_v1(p_order,p_member,p_certificate,p_bottle_item);
- select o.client_id,o.attributed_advisor_id advisor,o.total_usd,o.total_bs_snapshot,
+ select o.client_id,o.attributed_advisor_id advisor,o.total_usd,o.total_bs_snapshot,o.created_at,
    o.extra_fields#>'{pricing,b6_credit}' receipt,x.brand,m.play_id,
    (extract(epoch from c.advisor_assignment_updated_at)*1000000)::bigint owner_since
  into strict bind
@@ -95,8 +123,23 @@ begin
      and f.confirmed_paid_usd=0 and f.pending_usd=o.total_usd and f.client_fund_used_usd=0
      and f.overpaid_usd=0 and f.voided_movements_count=0 and f.pending_reports_count=0);
  select * into r from app_private.crm_b6_reservation_v1
-   where member_id=p_member or order_id=p_order for update;
+   where member_id=p_member and state<>'superseded' for update;
  prior:=found;
+ if prior and r.state='cancelled' and r.recovery_ref is not null and r.order_id<>p_order then
+   if bind.receipt is not null or bind.created_at is null or bind.created_at<r.recovery_at
+      or (r.client_id,r.advisor_id,r.brand) is distinct from (bind.client_id,bind.advisor,bind.brand)
+      or r.evidence->'ownerSince' is distinct from to_jsonb(bind.owner_since)
+      or r.evidence->'playId' is distinct from to_jsonb(bind.play_id)
+      or (bind.brand='muerdeme' and q->'arm' is distinct from r.evidence#>'{quote,arm}')
+      or (bind.brand='vivo' and q->'expiresAt' is distinct from r.evidence#>'{quote,expiresAt}')
+      or not exists(select from public.profiles p join public.user_roles ur on ur.user_id=p.id
+                    where p.id=r.recovery_actor and p.is_active and ur.role='admin')
+   then raise no_data_found;end if;
+   perform 1 from public.orders where id=r.order_id for update;
+   perform 1 from public.order_items where order_id=r.order_id order by id for update;
+   if not app_private.crm_b6_clean_cancellation_v1(r) then raise no_data_found;end if;
+   recovered:=r.order_id; rev:=r.revision+1; prior:=false;
+ end if;
  if prior and ((r.member_id,r.order_id,r.client_id,r.advisor_id,r.brand,r.state)
        is distinct from (p_member,p_order,bind.client_id,bind.advisor,bind.brand,'reserved'::text)
     or r.evidence->'certificate' is distinct from coalesce(to_jsonb(p_certificate),'null'::jsonb)
@@ -129,6 +172,7 @@ begin
    else raise no_data_found;end if;
    local_credit:=round(credit*(basket#>>'{pricing,fx_rate}')::numeric);
    if credit is null or credit<=0 or credit>=base or local_credit is null or local_credit<=0 or local_credit>=local_base
+      or (recovered is not null and credit<>r.credit_cents)
    then raise no_data_found;end if;
    proof:=basket||jsonb_build_object('quote',q,'certificate',p_certificate,'bottleItem',p_bottle_item,
       'creditBsCents',local_credit,'ownerSince',bind.owner_since,'playId',bind.play_id);
@@ -136,10 +180,18 @@ begin
      if proof is distinct from r.evidence then raise no_data_found;end if;
    else
      at_time:=clock_timestamp();
+     if recovered is not null then
+       update app_private.crm_b6_reservation_v1 set state='superseded',updated_at=at_time,
+         history=history||jsonb_build_array(jsonb_build_object('state','superseded','actor',auth.uid(),
+           'at',at_time,'nextOrder',p_order,'revision',rev))
+         where order_id=recovered and state='cancelled' and recovery_ref=r.recovery_ref;
+       if not found then raise no_data_found;end if;
+     end if;
      insert into app_private.crm_b6_reservation_v1(member_id,order_id,client_id,advisor_id,actor,brand,
-        state,credit_cents,base_cents,revision,evidence,history,reserved_at,updated_at)
-     values(p_member,p_order,bind.client_id,bind.advisor,auth.uid(),bind.brand,'reserved',credit,base,1,proof,
-        jsonb_build_array(jsonb_build_object('state','reserved','actor',auth.uid(),'at',at_time)),at_time,at_time)
+        state,credit_cents,base_cents,revision,evidence,history,reserved_at,updated_at,prior_order_id)
+     values(p_member,p_order,bind.client_id,bind.advisor,auth.uid(),bind.brand,'reserved',credit,base,rev,proof,
+        jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('state','reserved','actor',auth.uid(),
+          'at',at_time,'priorOrder',recovered))),at_time,at_time,recovered)
      returning * into r;
    end if;
  end if;
@@ -219,6 +271,7 @@ exception when no_data_found or too_many_rows then
  raise exception 'No se pudo conciliar esta reserva.' using errcode='P6402';
 end $reconcile$;
 revoke all on function app_private.crm_b6_basket_v1(bigint),
+ app_private.crm_b6_clean_cancellation_v1(app_private.crm_b6_reservation_v1),
  app_private.crm_b6_receipt_matches_v1(app_private.crm_b6_reservation_v1),
  app_private.crm_b6_reconcile_order_v1(bigint,bigint),
  app_private.crm_b6_reserve_order_v1(bigint,bigint,uuid,bigint) from public,anon,authenticated,service_role;

@@ -61,17 +61,17 @@ begin
  ('app_private.crm_b4_record_v1(bigint,integer,text,date,text)'::regprocedure,
   $a$if not found or w.closed or w.rev<>p_version$a$,
   $b$if not found or w.closed or w.rev<>p_version or exists(
-    select from app_private.crm_b6_reservation_v1 r where r.member_id=p_member)$b$),
+    select from app_private.crm_b6_reservation_v1 r where r.member_id=p_member and r.state<>'superseded')$b$),
  ('app_private.crm_b4_status_v1(bigint[])'::regprocedure,
   $a$when w.closed or j.status<>'active'$a$,$b$when w.closed or exists(
-    select from app_private.crm_b6_reservation_v1 r where r.member_id=w.mid) or j.status<>'active'$b$),
+    select from app_private.crm_b6_reservation_v1 r where r.member_id=w.mid and r.state<>'superseded') or j.status<>'active'$b$),
  ('app_private.crm_b4_statistics_v1(bigint)'::regprocedure,
   $a$group by a.mid,r.order_id$a$,$b$group by a.mid,r.order_id
    union all
    select a.mid,r.order_id,r.reserved_at,observed.at_time,true
    from audience a join app_private.crm_b6_reservation_v1 r on r.member_id=a.mid and r.brand=play_brand
    cross join lateral (select app_private.crm_b6_delivered_at_v1(r) at_time) observed
-   where observed.at_time is not null$b$)
+   where r.state in ('reserved','delivered') and observed.at_time is not null$b$)
  ) as edits(fn,anchor,replacement) loop
    select pg_get_functiondef(oid) into src from pg_proc where oid=x.fn and proowner=current_user::regrole;
    if src is null or cardinality(string_to_array(src,x.anchor))<>2 then

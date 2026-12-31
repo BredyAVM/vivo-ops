@@ -8,6 +8,7 @@ import {setupMenu,setupAssignment,user,scalar} from './b6-menu-fixture.mjs';
 import {reservationSql} from './b6-reserve-fixture.mjs';
 import {asRole} from './b6-activation-fixture.mjs';
 import {installMenuWriters} from './b6-menu-linked-fixture.mjs';
+import {exerciseMenuRefund} from './b6-menu-integral-fixture.mjs';
 
 const root=new URL('../../',import.meta.url);
 const read=path=>readFileSync(new URL(path,root),'utf8').replaceAll('\r','');
@@ -87,6 +88,39 @@ async function installFinance(db){
   for(const prefix of ['20261027141044','20261027142431'])await db.exec(migration(prefix));
 
   assert.equal(await scalar(db,"select to_regprocedure('public.get_order_financial_state(bigint)') is null v"),true);
+}
+
+async function installRefund(db){
+  assert.ok(db instanceof PGlite);
+  await db.exec(`
+    alter table order_change_obligations add column order_id bigint,add column status text,add column amount_usd_equivalent numeric;
+    ${routine('20260725204313','public.counter_request_refund')}
+    ${routine('20260728142839','public.counter_decide_authorization')}
+    ${routine('20260725204741','public.counter_execute_refund')}
+  `);
+  await db.exec(migration('20260725234706'));
+}
+
+for(const arm of ['A','B']){
+  test('B6 · Muérdeme '+arm+' · pedido, edición, recibo, cobro, existencias y devolución autorizada en una sola base',async t=>{
+    t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-01-07T17:00:00-04:00')});
+    const db=new PGlite();
+    try{
+      const {root}=await setupMenu(db);
+      await setupAssignment(db,root);
+      if(arm==='B')await db.exec(`update app_private.crm_group_history_v1 set plan=jsonb_set(plan,'{groups,0,menuOffer,arm}','"B"')`);
+      await db.query("insert into public.profiles(id,is_active) values($1,true)",[user(6)]);
+      await db.query("insert into public.user_roles(user_id,role) values($1,'counter')",[user(6)]);
+      for(const name of ['reserve','writer-credit'])await db.exec(reservationSql(name));
+      await installMenuWriters(db);
+      await installFinance(db);
+      await installRefund(db);
+      await exerciseMenuRefund(db,arm,root.entryId,()=>t.mock.timers.tick(1000));
+    }catch(err){
+      if(err.where)throw Error(err.message+' '+err.where.slice(-450));
+      throw err;
+    }finally{await db.close();}
+  });
 }
 
 for(const [arm,key,net] of [['A','double',30.48],['B','double_fries',30.23]]) {

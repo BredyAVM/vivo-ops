@@ -94,6 +94,29 @@ export function getOrderRoundingClosureSnapshot(order: OrderMoneySource) {
   };
 }
 
+// A receipt annotation only. The stored net already includes this benefit.
+export function getOrderReceiptBenefit(order: OrderMoneySource): {
+  brand: 'vivo' | 'muerdeme'; usd: number; bs: number;
+} | null {
+  const raw = order.extra_fields?.pricing?.b6_credit;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { brand, creditCents, creditBsCents, baseCents, totalCents, memberId, revision } =
+    raw as Record<string,unknown>;
+  if ((brand !== 'vivo' && brand !== 'muerdeme') ||
+      ![creditCents,creditBsCents,baseCents,totalCents,memberId,revision].every(
+        n => Number.isSafeInteger(n) && Number(n)>0)) return null;
+  const snapshot=getOrderMoneySnapshot(order);
+  const cents=(n:number)=>Math.round(n*100);
+  if (cents(snapshot.subtotalUsd)-cents(snapshot.discountAmountUsd)!==baseCents ||
+      Number(baseCents)-Number(creditCents)!==totalCents ||
+      cents(snapshot.subtotalAfterDiscountUsd)!==totalCents ||
+      cents(snapshot.subtotalBs)-cents(snapshot.discountAmountBs)-cents(snapshot.subtotalAfterDiscountBs)!==creditBsCents ||
+      cents(snapshot.totalUsd)!==totalCents || cents(snapshot.totalBs)!==cents(snapshot.subtotalAfterDiscountBs) ||
+      (order.total_usd!=null && cents(Number(order.total_usd))!==totalCents) ||
+      (order.total_bs_snapshot!=null && cents(Number(order.total_bs_snapshot))!==cents(snapshot.totalBs))) return null;
+  return {brand,usd:Number(creditCents)/100,bs:Number(creditBsCents)/100};
+}
+
 export function getOrderMoneySnapshot(order: OrderMoneySource): OrderMoneySnapshot {
   const pricing = order.extra_fields?.pricing ?? {};
   const totalUsd = roundOrderMoney(

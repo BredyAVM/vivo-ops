@@ -2,6 +2,7 @@
 import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded, shippingLabel } from '@/lib/brands/muerdeme-shipping';
 import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, isNewDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
 import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+import { useB6OrderPreview } from '@/components/crm/B6OrderPreview';
 
 import { allocateCoupon } from '@/lib/crm/coupon';
 import CouponSelector from '@/components/crm/CouponSelector';
@@ -619,6 +620,43 @@ export default function MasterOpsOrderEditor({
     closeNumber(form.clientFundAmountUsd, data.order.clientFundAmountUsd)
       ? Math.min(toNumber(form.clientFundAmountUsd, 0), totals.totalUsd)
       : toNumber(form?.clientFundAmountUsd, 0);
+  const b6 = useB6OrderPreview(() => {
+    if (!isOpen || loading || !form || form.source !== "advisor" || !form.attributedAdvisorUserId ||
+      !form.selectedClientId || !orderedItems.length || !(fxRate > 0) ||
+      (!isCreateMode && !["created", "queued", "confirmed"].includes(form.status))) return null;
+    const hour = Number(form.deliveryHour12);
+    const minute = Number(form.deliveryMinute);
+    if (!form.deliveryDate || !form.deliveryHour12 || !form.deliveryMinute ||
+      !(hour >= 1 && hour <= 12 && minute >= 0 && minute < 60)) return null;
+    const hour24 = hour % 12 + (form.deliveryAmPm === "PM" ? 12 : 0);
+    return {
+      clientId: form.selectedClientId, advisorId: form.attributedAdvisorUserId,
+      orderId: isCreateMode ? null : form.id, totalUsd: totals.totalUsd, totalBs: totals.totalBs,
+      extraFields: {
+        fulfillment: form.fulfillment,
+        schedule: { date: form.deliveryDate, asap: form.isAsap,
+          time_24: String(hour24).padStart(2, "0") + ":" + String(minute).padStart(2, "0") },
+        pricing: { fx_rate: fxRate, discount_enabled: form.discountEnabled,
+          discount_pct: form.discountEnabled ? toNumber(form.discountPct, 0) : 0,
+          invoice_tax_pct: form.hasInvoice ? toNumber(form.invoiceTaxPct || "16", 16) : 0,
+          total_usd: totals.totalUsd, total_bs: totals.totalBs },
+        payment: { client_fund_used_usd: form.useClientFund ? effectiveFundAmount : 0 },
+      },
+      items: orderedItems.map(item => ({
+        productId: item.productId, qty: item.qty, orderItemId: item.orderItemId,
+        skuSnapshot: item.skuSnapshot, productNameSnapshot: item.productNameSnapshot,
+        sourcePriceCurrency: item.sourcePriceCurrency, sourcePriceAmount: item.sourcePriceAmount,
+        unitPriceUsdSnapshot: item.unitPriceUsdSnapshot, lineTotalUsd: item.lineTotalUsd,
+        unitPriceBsSnapshot: item.unitPriceBsSnapshot, lineTotalBsSnapshot: item.lineTotalBsSnapshot,
+        adminPriceOverrideUsd: item.adminPriceOverrideUsd, adminPriceOverrideCurrency: item.adminPriceOverrideCurrency,
+        crmPlayMemberId: item.crmPlayMemberId ?? null, crmPlayBenefitId: item.crmPlayBenefitId ?? null,
+        crmPlayBenefitUpgradeId: item.crmPlayBenefitUpgradeId ?? null,
+        editableDetailLines: item.editableDetailLines,
+      })),
+    };
+  }, saving, true);
+  const displayedUsd = b6.netUsd(totals.totalUsd);
+  const displayedBs = b6.netBs(totals.totalBs);
   const validationIssues = form
     ? getMasterOpsOrderEditorValidationIssues({
         source: form.source,
@@ -1207,6 +1245,7 @@ export default function MasterOpsOrderEditor({
   async function saveOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!form) return;
+    if (!b6.validate()) return;
     if (freeShipping && form.items.some(line => promoTariff(line) && shippingFunded(line))) {
       setError(shippingConflict);
       return;
@@ -1224,6 +1263,7 @@ export default function MasterOpsOrderEditor({
       const itemsPayload = orderedItems;
       const orderPayload = {
         source: form.source,
+        ...(b6.decision ? { b6Decision: b6.decision } : {}),
         salesChannel: isCreateMode ? form.salesChannel ?? undefined : undefined,
         attributedAdvisorUserId:
           form.source === "advisor" || form.source === "walk_in" || form.items.some((item) => item.crmPlayMemberId)
@@ -1544,6 +1584,7 @@ export default function MasterOpsOrderEditor({
 
                   {form.selectedClientId ? (
                     <Section issue="crm_benefit" title={currentCrmContext ? `Jugada · ${currentCrmContext.playName}` : "Jugada del cliente"}>
+                      {b6.panel}
                       {!isCreateMode && orderId && hasPersistedCrmBenefit ? (
                         <div className="space-y-2">
                           <CrmOrderValidityPanel key={`validity:${orderId}`} orderId={orderId} />
@@ -1557,7 +1598,7 @@ export default function MasterOpsOrderEditor({
                           <button type="button" className="ml-2 underline" onClick={() => setCrmReload((value) => value + 1)}>Reintentar</button>
                         </div>
                       ) : null}
-                      {!crmLoading && !crmError && !currentCrmContext ? (
+                      {!crmLoading && !crmError && !currentCrmContext && !b6.panel ? (
                         <p className="text-xs text-[#B7B7C2]">{hasPersistedCrmBenefit ? "El beneficio de este pedido ya está reservado. Puedes revisar su composición en el pedido." : "Sin jugada disponible para agregar."}</p>
                       ) : null}
                       {currentCrmContext ? (
@@ -1911,7 +1952,7 @@ export default function MasterOpsOrderEditor({
                     aside={
                       <div className="text-right text-xs text-[#B7B7C2]">
                         <div>{orderedItems.length} item(s)</div>
-                        <div className="font-semibold text-[#FEEF00]">{money(totals.totalUsd)} / {bs(totals.totalBs)}</div>
+                        <div className="font-semibold text-[#FEEF00]">{b6.applied ? "Estimado · " : ""}{money(displayedUsd)} / {bs(displayedBs)}</div>
                       </div>
                     }
                   >
@@ -2203,9 +2244,15 @@ export default function MasterOpsOrderEditor({
                           <span>{money(totals.invoiceTaxAmountUsd)} / {bs(totals.invoiceTaxAmountBs)}</span>
                         </div>
                       ) : null}
+                      {b6.decision?.apply ? (
+                        <div className="flex justify-between border-b border-[#242433] pb-2 text-[#FEEF00]">
+                          <span>Beneficio</span>
+                          <span>−{money(b6.decision.creditCents / 100)} / −{bs(b6.decision.creditBsCents / 100)}</span>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between text-base font-semibold">
-                        <span>Total</span>
-                        <span>{money(totals.totalUsd)} / {bs(totals.totalBs)}</span>
+                        <span>{b6.applied ? "Total estimado" : "Total"}</span>
+                        <span>{money(displayedUsd)} / {bs(displayedBs)}</span>
                       </div>
                     </div>
                   </Section>

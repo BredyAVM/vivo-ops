@@ -10,7 +10,7 @@ import {
   getPaymentMethodLabel,
   formatOrderDisplayNumber,
 } from '@/lib/orders/order-labels';
-import { getOrderLineTotalBs, getOrderMoneySnapshot } from '@/lib/orders/order-money';
+import { getOrderLineTotalBs, getOrderMoneySnapshot, getOrderReceiptBenefit } from '@/lib/orders/order-money';
 import { canAdvisorModifyOrder } from '@/lib/domain/order-domain';
 import { sortOrderItemsByPriority } from '@/lib/orders/order-item-priority';
 import {
@@ -467,7 +467,9 @@ function deliveryHourText(
 
 function buildWhatsAppPricingLines(order: OrderRow) {
   const pricing = getOrderMoneySnapshot(order);
+  const benefit = getOrderReceiptBenefit(order);
   const showBreakdown =
+    !!benefit ||
     pricing.discountEnabled ||
     pricing.discountAmountUsd > 0 ||
     pricing.discountAmountBs > 0 ||
@@ -485,7 +487,8 @@ function buildWhatsAppPricingLines(order: OrderRow) {
     );
   }
 
-  if (showBreakdown && (pricing.discountEnabled || pricing.hasInvoice)) {
+  if (benefit) lines.push(`*BENEFICIO:* -${formatBs(benefit.bs)} / -${formatUsd(benefit.usd)}`);
+  if (showBreakdown && (benefit || pricing.discountEnabled || pricing.hasInvoice)) {
     lines.push(
       `*SUBTOTAL NETO:* ${formatBs(pricing.subtotalAfterDiscountBs)} / ${formatUsd(pricing.subtotalAfterDiscountUsd)}`
     );
@@ -612,6 +615,7 @@ function buildCleanWhatsAppOrderSummary({
 }) {
   const fxRate = getOrderFxRate(order);
   const pricing = getOrderMoneySnapshot(order);
+  const benefit = getOrderReceiptBenefit(order);
   const payment = order.extra_fields?.payment;
   const documents = order.extra_fields?.documents;
   const invoiceSnapshot = documents?.invoice_snapshot;
@@ -642,6 +646,8 @@ function buildCleanWhatsAppOrderSummary({
       discountPct: pricing.discountPct,
       discountAmountBs: pricing.discountAmountBs,
       discountAmountUsd: pricing.discountAmountUsd,
+      benefitAmountUsd: benefit?.usd,
+      benefitAmountBs: benefit?.bs,
       invoiceTaxPct: pricing.invoiceTaxPct,
       invoiceTaxAmountBs: pricing.invoiceTaxAmountBs,
       invoiceTaxAmountUsd: pricing.invoiceTaxAmountUsd,
@@ -1032,6 +1038,7 @@ export default async function AdvisorOrderDetailPage({
     .filter((paymentReport) => paymentReport.status === 'pending')
     .reduce((sum, paymentReport) => sum + Number(paymentReport.reported_amount_usd_equivalent || 0), 0);
   const orderPricing = getOrderMoneySnapshot(order);
+  const orderBenefit = getOrderReceiptBenefit(order);
   const orderTotalUsd = financialState ? toSafeNumber(financialState.total_usd, orderPricing.totalUsd) : orderPricing.totalUsd;
   const confirmedPaidUsd = financialState
     ? toSafeNumber(financialState.confirmed_paid_usd, 0)
@@ -1226,7 +1233,7 @@ export default async function AdvisorOrderDetailPage({
             </div>
           </div>
 
-          {(orderPricing.discountEnabled || orderPricing.hasInvoice) ? (
+          {(orderBenefit || orderPricing.discountEnabled || orderPricing.hasInvoice) ? (
             <div className="mt-3 rounded-[14px] border border-[#232632] bg-[#0B1017] px-3 py-2 text-xs leading-5 text-[#AAB2C5]">
               <div className="flex items-center justify-between gap-3">
                 <span>Subtotal</span>
@@ -1238,7 +1245,13 @@ export default async function AdvisorOrderDetailPage({
                   <span>-{formatBs(orderPricing.discountAmountBs)} / -{formatUsd(orderPricing.discountAmountUsd)}</span>
                 </div>
               ) : null}
-              {(orderPricing.discountEnabled || orderPricing.hasInvoice) ? (
+              {orderBenefit ? (
+                <div className="flex items-center justify-between gap-3 text-[#F7DA66]">
+                  <span>Beneficio</span>
+                  <span>-{formatBs(orderBenefit.bs)} / -{formatUsd(orderBenefit.usd)}</span>
+                </div>
+              ) : null}
+              {(orderBenefit || orderPricing.discountEnabled || orderPricing.hasInvoice) ? (
                 <div className="flex items-center justify-between gap-3 font-medium text-[#F5F7FB]">
                   <span>Facturación neta · sin IVA</span>
                   <span>{formatBs(orderPricing.subtotalAfterDiscountBs)} / {formatUsd(orderPricing.subtotalAfterDiscountUsd)}</span>

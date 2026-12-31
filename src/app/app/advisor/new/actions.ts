@@ -1,5 +1,8 @@
 'use server';
 
+import { withB6Decision } from '@/lib/crm/b6-order';
+import type { B6Decision } from '@/lib/crm/b6-order-contract';
+
 import { revalidatePath } from 'next/cache';
 import { after } from 'next/server';
 import { randomUUID } from 'node:crypto';
@@ -79,6 +82,7 @@ type AdvisorOrderHeaderInput = {
 };
 
 type CreateAdvisorOrderInput = {
+  b6Decision?: B6Decision;
   firstContactInitiator?: 'client' | 'advisor';
   firstContactLink?: { reference: string; brand: 'vivo' | 'muerdeme' } | null;
   requestId: string;
@@ -1172,7 +1176,7 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
       p_receiver_name: payload.receiver_name,
       p_receiver_phone: payload.receiver_phone,
       p_notes: payload.notes,
-      p_extra_fields: sanitizePlainObject(payload.extra_fields),
+      p_extra_fields: withB6Decision(sanitizePlainObject(payload.extra_fields),input.b6Decision),
       p_items: itemsPayload,
       p_draft_id: draftId,
     };
@@ -1227,6 +1231,7 @@ export async function createAdvisorOrderAction(input: CreateAdvisorOrderInput) {
 }
 
 export async function replaceAdvisorOrderItemsAction(input: {
+  b6Decision?: B6Decision;
   orderId: number;
   logisticsOnly?: boolean;
   expectedLastModifiedAt?: string | null;
@@ -1375,7 +1380,7 @@ export async function replaceAdvisorOrderItemsAction(input: {
   const itemChangeDetails = buildAdvisorItemChangeDetails(previousComparableItems, nextComparableItems);
   const extraFields = sanitizePlainObject(order.extra_fields);
   const existingReview = sanitizePlainObject(extraFields.review);
-  const nextExtraFields = sanitizePlainObject(payload.extra_fields);
+  const nextExtraFields = withB6Decision(sanitizePlainObject(payload.extra_fields),input.b6Decision);
   // An invoice edit cannot remove or replace the event's agreed commission.
   if (extraFields.event_budget) nextExtraFields.event_budget = extraFields.event_budget;
   const incomingReview = sanitizePlainObject(nextExtraFields.review);

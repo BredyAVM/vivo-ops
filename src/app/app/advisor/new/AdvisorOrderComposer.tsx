@@ -2,6 +2,7 @@
 import { burgerShipping, promoTariff, shippingPrice, shippingConflict, shippingFunded, shippingLabel } from '@/lib/brands/muerdeme-shipping';
 import { currentDeliveryCatalog, parseDeliveryKilometers, isKilometerDelivery, validateDeliveryQuantity, deliveryLineLabel, deliveryCatalogLabel } from '@/lib/domain/delivery-tariffs';
 import DeliveryDistanceField from '@/components/orders/DeliveryDistanceField';
+import { useB6OrderPreview } from '@/components/crm/B6OrderPreview';
 
 import { countsTowardCrmMinimum, dailyBenefitConflict, isDeliveryProduct } from '@/lib/crm/benefit-eligibility';
 
@@ -1899,6 +1900,58 @@ export default function AdvisorOrderComposer({
     (fulfillment !== 'delivery' || hasDeliveryItem) &&
     fxRateNumber > 0;
   const createReady = baseCreateReady && scheduleReady && !advisorScheduleIsPast;
+  function draftSchedule() {
+    const date = deliveryDate.trim() || (isAsap ? getTodayInputValue() : '');
+    const hour = deliveryHour12.trim() || (isAsap ? rounded.hour12 : '');
+    const minute = deliveryMinute.trim() || (isAsap ? rounded.minute : '');
+    const ampm = isAsap && !deliveryHour12.trim() ? rounded.ampm : deliveryAmPm;
+    return {
+      date,
+      time_12: `${hour}:${minute} ${ampm}`,
+      time_24: from12hTo24h(hour, minute, ampm),
+      asap: isAsap,
+    };
+  }
+  const b6 = useB6OrderPreview(() => {
+    if (loading || !selectedClient || !authUserId || !availabilityTargetAt ||
+      !draftItems.length || !(fxRateNumber > 0)) return null;
+    let schedule;
+    try {
+      schedule = isEditingOrder ? draftSchedule() : refreshAdvisorAsapSchedule(draftSchedule());
+    } catch { return null; }
+    return {
+      clientId: selectedClient.id, advisorId: authUserId, orderId: existingOrderId || null,
+      totalUsd: finalTotalUsd, totalBs: finalTotalBs,
+      extraFields: {
+        fulfillment,
+        schedule,
+        pricing: { fx_rate: fxRateNumber, discount_enabled: discountEnabled,
+          discount_pct: discountEnabled ? discountPctNumber : 0, invoice_tax_pct: invoiceTaxPctNumber,
+          total_usd: finalTotalUsd, total_bs: finalTotalBs },
+      },
+      items: draftItems.map((item, idx) => {
+        const snapshot = draftItemSnapshots[idx];
+        const price = effectiveDraftPricing[idx];
+        return {
+          productId: Number(item.product_id), qty: Number(item.qty || 0), orderItemId: item.persistedOrderItemId ?? null,
+          sourcePriceCurrency: price?.sourceCurrency ?? item.source_price_currency,
+          sourcePriceAmount: price?.sourceAmount ?? Number(item.source_price_amount || 0),
+          skuSnapshot: item.sku_snapshot, productNameSnapshot: item.product_name_snapshot,
+          unitPriceUsdSnapshot: snapshot.unitUsd, lineTotalUsd: snapshot.lineUsd,
+          unitPriceBsSnapshot: snapshot.unitBs, lineTotalBsSnapshot: snapshot.lineBs,
+          crmPlayMemberId: item.crm_benefit?.playMemberId ?? null,
+          crmPlayBenefitId: item.crm_benefit?.playBenefitId ?? null,
+          crmPlayBenefitUpgradeId: item.crm_benefit?.playBenefitUpgradeId ?? null,
+          rewardGrantId: item.reward?.grantId ?? null,
+          draftPriceAgreementKey: activeDraftId && !isEditingOrder && !item.reward && !item.crm_benefit &&
+            !hasMenuOrderDetails(item.editable_detail_lines) ? item.localId : null,
+          editableDetailLines: persistableOrderDetailLines(item.editable_detail_lines),
+        };
+      }),
+    };
+  }, saving);
+  const displayedUsd = b6.netUsd(finalTotalUsd);
+  const displayedBs = b6.netBs(finalTotalBs);
   const createReadyHint = !draftItems.length
     ? 'Agrega al menos un item.'
     : !selectedClient && !(isNewClientMode && newClientName.trim() && newClientPhone.trim())
@@ -3865,7 +3918,9 @@ export default function AdvisorOrderComposer({
         : null;
 
     return buildWhatsAppOrderSummaryText({
-      title: 'Presupuesto',
+      title: b6.decision?.apply
+        ? `Presupuesto estimado · Incluye beneficio de ${formatUsd(b6.decision.creditCents / 100)} sujeto a verificación`
+        : 'Presupuesto',
       advisorName: authUserLabel,
       clientName,
       clientPhone,
@@ -3888,11 +3943,13 @@ export default function AdvisorOrderComposer({
         discountPct: discountPctNumber,
         discountAmountBs: discountEnabled ? discountAmountBs : 0,
         discountAmountUsd: discountEnabled ? discountAmountUsd : 0,
+        benefitAmountUsd: b6.applied ? (b6.decision?.creditCents ?? 0) / 100 : 0,
+        benefitAmountBs: b6.applied ? (b6.decision?.creditBsCents ?? 0) / 100 : 0,
         invoiceTaxPct: invoiceTaxPctNumber,
         invoiceTaxAmountBs: hasInvoice ? invoiceTaxAmountBs : 0,
         invoiceTaxAmountUsd: hasInvoice ? invoiceTaxAmountUsd : 0,
-        totalBs: finalTotalBs,
-        totalUsd: finalTotalUsd,
+        totalBs: displayedBs,
+        totalUsd: displayedUsd,
       },
       exchangeRate: fxRateNumber,
       calculatedAt: new Date().toISOString(),
@@ -3969,21 +4026,7 @@ export default function AdvisorOrderComposer({
   }
 
   function buildExtraFields(creationTime?: Date) {
-    const normalizedDeliveryDate = deliveryDate.trim() || (isAsap ? getTodayInputValue() : '');
-    const normalizedDeliveryHour12 = deliveryHour12.trim() || (isAsap ? rounded.hour12 : '');
-    const normalizedDeliveryMinute = deliveryMinute.trim() || (isAsap ? rounded.minute : '');
-    const normalizedDeliveryAmPm = isAsap && !deliveryHour12.trim() ? rounded.ampm : deliveryAmPm;
-    const deliveryTime24 = from12hTo24h(
-      normalizedDeliveryHour12,
-      normalizedDeliveryMinute,
-      normalizedDeliveryAmPm,
-    );
-    const schedule = {
-      date: normalizedDeliveryDate,
-      time_12: `${normalizedDeliveryHour12}:${normalizedDeliveryMinute} ${normalizedDeliveryAmPm}`,
-      time_24: deliveryTime24,
-      asap: isAsap,
-    };
+    const schedule = draftSchedule();
     const invoiceDataNote = [
       invoiceCompanyName.trim(),
       invoiceTaxId.trim(),
@@ -3993,7 +4036,7 @@ export default function AdvisorOrderComposer({
       .filter(Boolean)
       .join(' | ');
 
-    return {
+    const extraFields = {
       schedule: creationTime ? refreshAdvisorAsapSchedule(schedule, creationTime) : schedule,
       receiver: {
         name: receiverName.trim() || null,
@@ -4064,6 +4107,7 @@ export default function AdvisorOrderComposer({
           }
         : null,
     };
+    return { extraFields, b6Decision: b6.decision };
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -4315,6 +4359,7 @@ export default function AdvisorOrderComposer({
       if (!isEditingOrder && !orderCreationTimeRef.current) {
         orderCreationTimeRef.current = new Date();
       }
+      const { extraFields, b6Decision } = buildExtraFields(isEditingOrder ? undefined : orderCreationTimeRef.current ?? undefined);
       const payload = {
         client_id: clientId,
         attributed_advisor_id: authUserId,
@@ -4328,7 +4373,7 @@ export default function AdvisorOrderComposer({
         receiver_name: receiverName.trim() || null,
         receiver_phone: receiverPhone.trim() ? normalizePhone(receiverPhone.trim()) : null,
         notes: orderNote.trim() || null,
-        extra_fields: buildExtraFields(isEditingOrder ? undefined : orderCreationTimeRef.current ?? undefined),
+        extra_fields: extraFields,
       };
 
       let targetOrderId = Number(existingOrderId || 0);
@@ -4370,6 +4415,7 @@ export default function AdvisorOrderComposer({
       if (isEditingOrder) {
         const updateResult = await replaceAdvisorOrderItemsAction({
           orderId: targetOrderId,
+          ...(b6Decision && !logisticsOnly ? { b6Decision } : {}),
           logisticsOnly,
           expectedLastModifiedAt: existingOrderLastModifiedAt,
           payload,
@@ -4389,6 +4435,7 @@ export default function AdvisorOrderComposer({
         }
         const createResult = await createAdvisorOrderAction({
           requestId: orderCreationRequestRef.current,
+          ...(b6Decision ? { b6Decision } : {}),
           ...(firstContactRequired && firstContactInitiator ? {
             firstContactInitiator,
             ...(firstContactLink ? { firstContactLink } : {}),
@@ -4441,7 +4488,10 @@ export default function AdvisorOrderComposer({
 
   return (
     <>
-      <form onSubmit={handleSubmit} className="space-y-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
+      <form onSubmit={event => {
+        if (!createdOrderIdRef.current && !b6.validate()) { event.preventDefault(); return; }
+        void handleSubmit(event);
+      }} className="space-y-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
         {!isEditingOrder ? (
           <div className="flex items-center justify-between gap-3 rounded-[18px] border border-[#232632] bg-[#0F131B] px-4 py-3">
             <div className="min-w-0">
@@ -5114,11 +5164,12 @@ export default function AdvisorOrderComposer({
                       </span>
                     </div>
                   ) : null}
+                  {b6.panel}
                   <div className="flex items-center justify-between rounded-[14px] bg-[#12151d] px-3 py-2">
-                    <span>Total</span>
+                    <span>{b6.applied ? 'Total estimado' : 'Total'}</span>
                     <span className="font-semibold text-[#F0D000]">
-                      {formatUsd(finalTotalUsd)}
-                      {fxRateNumber > 0 ? ` / ${formatBs(finalTotalBs)}` : ''}
+                      {formatUsd(displayedUsd)}
+                      {fxRateNumber > 0 ? ` / ${formatBs(displayedBs)}` : ''}
                     </span>
                   </div>
                 </div>
@@ -5411,11 +5462,11 @@ export default function AdvisorOrderComposer({
           <div className="mx-auto flex max-w-screen-md items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline gap-2">
-                <span className="text-[10px] uppercase tracking-[0.18em] text-[#8B93A7]">Total</span>
-                <span className="text-base font-semibold leading-none text-[#F5F7FB]">{formatUsd(finalTotalUsd)}</span>
+                <span className="text-[10px] uppercase tracking-[0.18em] text-[#8B93A7]">{b6.applied ? 'Estimado' : 'Total'}</span>
+                <span className="text-base font-semibold leading-none text-[#F5F7FB]">{formatUsd(displayedUsd)}</span>
               </div>
               <div className="mt-1 truncate text-[11px] leading-tight text-[#8B93A7]">
-                {fxRateNumber > 0 ? formatBs(finalTotalBs) : 'Falta tasa'} · {footerSummary}
+                {fxRateNumber > 0 ? formatBs(displayedBs) : 'Falta tasa'} · {footerSummary}
               </div>
               <div className="truncate text-[10px] leading-tight text-[#6F7890]">{createReadyHint}</div>
             </div>
